@@ -178,12 +178,7 @@ where
     } = book_reductions(
         annotated_postings,
         tolerance,
-        |account| {
-            accumulator
-                .updated_inventory
-                .get(&account)
-                .or_else(|| inventory(account.clone()))
-        },
+        &accumulator.updated_inventory,
         inventory,
         method,
     )?;

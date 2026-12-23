@@ -1963,6 +1963,27 @@ fn test_reduce__currency_groups__another_groups_sale_does_not_count() {
     );
 }
 
+// a group sells out and goes on in an account which an earlier group has already changed
+#[test]
+fn test_augment__after_selling_out__in_an_account_an_earlier_group_changed() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {1.00 USD, 2016-01-01}
+
+2016-05-02 * #apply
+  Assets:Account           1 AAPL {3.00 CAD}
+  Assets:Account         -10 HOOL {1.00 USD}
+  Assets:Account          -5 HOOL {2.00 USD}
+
+2016-01-01 * #ex
+  Assets:Account           1 AAPL {3.00 CAD, 2016-05-02}
+  Assets:Account          -5 HOOL {2.00 USD, 2016-05-02}
+"#,
+        Booking::Strict,
+    );
+}
+
 // enough runs that an order which changes from one run to the next cannot pass by luck
 const ORDER_RUNS: usize = 200;
 
