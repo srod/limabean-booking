@@ -109,14 +109,23 @@ where
         }
 
         // find positions whose costs match what we have
-        let matched = match_positions(posting_currency, annotated.posting.cost(), positions);
+        let mut matched = match_positions(posting_currency, annotated.posting.cost(), positions);
 
         if matched.is_empty() {
-            Err(BookingError::Posting(
+            return Err(BookingError::Posting(
                 annotated.idx,
                 PostingBookingError::NoPositionMatches,
-            ))
-        } else if matched.len() == 1 {
+            ));
+        }
+
+        // an account can hold lots of both signs, and the ordered methods consume only those
+        // opposite in sign to the posting
+        if matches!(method, Booking::Fifo | Booking::Lifo | Booking::Hifo) {
+            matched.retain(|i| positions[*i].units.sign() != posting_units.sign());
+            check_sufficient_matched_units(posting_units, annotated.idx, positions, &matched)?;
+        }
+
+        if matched.len() == 1 {
             let (reducing_posting, updated_positions) = reduce_matched_position(
                 posting_units,
                 posting_currency,
@@ -309,7 +318,6 @@ where
 {
     match method {
         Booking::Fifo | Booking::Lifo | Booking::Hifo => {
-            check_sufficient_matched_units(posting_units, posting_idx, positions, &matched)?;
             let cost_currency = get_unique_cost_currency(posting_idx, positions, &matched)?;
 
             // all that differs between the [FLH]ifo methods is the order in which we select matched postings for reduction
@@ -478,7 +486,8 @@ where
             .ok_or(TransactionBookingError::Overflow)
     })?;
 
-    if posting_units <= total_matched_units {
+    // short lots and the posting which buys them back have the signs of a sale reversed
+    if posting_units.abs() <= total_matched_units.abs() {
         Ok(())
     } else {
         Err(BookingError::Posting(

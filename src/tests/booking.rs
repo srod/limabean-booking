@@ -1682,6 +1682,157 @@ fn test_reduce__several_lots__zero_position_kept_for_short_sale() {
     );
 }
 
+#[test]
+fn test_reduce__short_lots_fifo() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account         -10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account         -10 HOOL {3.00 USD, 2016-01-02}
+  Assets:Account         -10 HOOL {2.00 USD, 2016-01-03}
+
+2016-05-02 * #apply
+  Assets:Account          14 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account           4 HOOL {3.00 USD, 2016-01-02}
+
+2016-01-01 * #ex
+  Assets:Account          -6 HOOL {3.00 USD, 2016-01-02}
+  Assets:Account         -10 HOOL {2.00 USD, 2016-01-03}
+"#,
+        Booking::Fifo,
+    );
+}
+
+#[test]
+fn test_reduce__short_lots_lifo() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account         -10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account         -10 HOOL {3.00 USD, 2016-01-02}
+  Assets:Account         -10 HOOL {2.00 USD, 2016-01-03}
+
+2016-05-02 * #apply
+  Assets:Account          14 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          10 HOOL {2.00 USD, 2016-01-03}
+  Assets:Account           4 HOOL {3.00 USD, 2016-01-02}
+
+2016-01-01 * #ex
+  Assets:Account         -10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account          -6 HOOL {3.00 USD, 2016-01-02}
+"#,
+        Booking::Lifo,
+    );
+}
+
+#[test]
+fn test_reduce__short_lots_hifo() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account         -10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account         -10 HOOL {3.00 USD, 2016-01-02}
+  Assets:Account         -10 HOOL {2.00 USD, 2016-01-03}
+
+2016-05-02 * #apply
+  Assets:Account          14 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          10 HOOL {3.00 USD, 2016-01-02}
+  Assets:Account           4 HOOL {2.00 USD, 2016-01-03}
+
+2016-01-01 * #ex
+  Assets:Account         -10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account          -6 HOOL {2.00 USD, 2016-01-03}
+"#,
+        Booking::Hifo,
+    );
+}
+
+#[test]
+fn test_reduce__short_lots__not_enough() {
+    for method in [Booking::Fifo, Booking::Lifo, Booking::Hifo] {
+        booking_test_err(
+            r#"
+2016-01-01 * #ante
+  Assets:Account         -10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account         -10 HOOL {2.00 USD, 2016-01-02}
+
+2016-05-02 * #apply
+  Assets:Account          21 HOOL {}
+"#,
+            method,
+            BookingError::Posting(0, PostingBookingError::NotEnoughLotsToReduce),
+        );
+    }
+}
+
+// an account can hold lots of both signs: FIFO, LIFO and HIFO consume only those opposite in
+// sign to the posting
+#[test]
+fn test_reduce__lots_of_both_signs__only_the_opposite_sign_is_consumed() {
+    for method in [Booking::Fifo, Booking::Lifo, Booking::Hifo] {
+        booking_test_ok(
+            r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account          -3 HOOL {2.00 USD, 2016-01-01}
+
+2016-05-02 * #apply
+  Assets:Account           2 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account           2 HOOL {2.00 USD, 2016-01-01}
+
+2016-01-01 * #ex
+  Assets:Account          10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account          -1 HOOL {2.00 USD, 2016-01-01}
+"#,
+            method,
+        );
+        booking_test_ok(
+            r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account          -3 HOOL {2.00 USD, 2016-01-01}
+
+2016-05-02 * #apply
+  Assets:Account          -7 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          -7 HOOL {1.00 USD, 2016-01-01}
+
+2016-01-01 * #ex
+  Assets:Account           3 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account          -3 HOOL {2.00 USD, 2016-01-01}
+"#,
+            method,
+        );
+        // too much, then lots of its own sign only: the cost names no lot to consume
+        for posting in ["-11 HOOL {}", "4 HOOL {}", "-1 HOOL {2.00 USD}"] {
+            booking_test_err(
+                &format!(
+                    r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {{1.00 USD, 2016-01-01}}
+  Assets:Account          -3 HOOL {{2.00 USD, 2016-01-01}}
+
+2016-05-02 * #apply
+  Assets:Account          {posting}
+"#
+                ),
+                method,
+                BookingError::Posting(0, PostingBookingError::NotEnoughLotsToReduce),
+            );
+        }
+    }
+}
+
 // enough runs that an order which changes from one run to the next cannot pass by luck
 const ORDER_RUNS: usize = 200;
 
