@@ -1681,3 +1681,82 @@ fn test_reduce__several_lots__zero_position_kept_for_short_sale() {
         Booking::Fifo,
     );
 }
+
+// enough runs that an order which changes from one run to the next cannot pass by luck
+const ORDER_RUNS: usize = 200;
+
+#[test]
+fn test_order__errors_in_two_currency_groups() {
+    for _ in 0..ORDER_RUNS {
+        booking_test_err(
+            r#"
+2016-01-01 * #ante
+  Assets:Account           1 HOOL {1.00 USD}
+  Assets:Account           1 AAPL {1.00 EUR}
+
+2016-05-02 * #apply
+  Assets:Account          -5 HOOL {1.00 USD}
+  Assets:Account          -1 AAPL {2.00 EUR}
+"#,
+            Booking::Strict,
+            BookingError::Posting(0, PostingBookingError::NotEnoughLotsToReduce),
+        );
+        booking_test_err(
+            r#"
+2016-01-01 * #ante
+  Assets:Account           1 HOOL {1.00 USD}
+  Assets:Account           1 AAPL {1.00 EUR}
+
+2016-05-02 * #apply
+  Assets:Account          -1 AAPL {2.00 EUR}
+  Assets:Account          -5 HOOL {1.00 USD}
+"#,
+            Booking::Strict,
+            BookingError::Posting(0, PostingBookingError::NoPositionMatches),
+        );
+    }
+}
+
+#[test]
+fn test_order__auto_post_multiple_buckets_lists_currencies_as_written() {
+    for _ in 0..ORDER_RUNS {
+        booking_test_err(
+            r#"
+2016-05-02 * #apply
+  Assets:Account           1 USD
+  Assets:Account           1 CHF
+  Assets:Account           1 EUR
+  Assets:Account           1 AUD
+  Assets:Other
+"#,
+            Booking::Strict,
+            BookingError::Transaction(TransactionBookingError::AutoPostMultipleBuckets(
+                ["USD", "CHF", "EUR", "AUD"].map(String::from).to_vec(),
+            )),
+        );
+    }
+}
+
+#[test]
+fn test_order__groups_of_auto_postings() {
+    for _ in 0..ORDER_RUNS {
+        booking_test_err(
+            r#"
+2016-05-02 * #apply
+  Assets:Account             {USD}
+  Assets:Other               {2.00 EUR}
+"#,
+            Booking::Strict,
+            BookingError::Posting(0, PostingBookingError::CannotInferAnything),
+        );
+        booking_test_err(
+            r#"
+2016-05-02 * #apply
+  Assets:Other               {2.00 EUR}
+  Assets:Account             {USD}
+"#,
+            Booking::Strict,
+            BookingError::Posting(0, PostingBookingError::CannotInferCurrency),
+        );
+    }
+}

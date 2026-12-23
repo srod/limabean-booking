@@ -2,12 +2,12 @@ use hashbrown::{HashMap, HashSet};
 use std::fmt::Debug;
 
 use super::{
-    AnnotatedPosting, BookingError, BookingTypes, CostSpec, HashMapOfVec, Positions,
+    AnnotatedPosting, BookingError, BookingTypes, CostSpec, OrderedMapOfVec, Positions,
     PostingBookingError, PostingSpec, PriceSpec, TransactionBookingError,
 };
 
 pub(crate) struct CategorizedByCurrency<'p, B, P>(
-    pub(crate) HashMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
+    pub(crate) OrderedMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
 )
 where
     B: BookingTypes,
@@ -23,7 +23,7 @@ where
     P: PostingSpec<Types = B> + Debug,
     I: Fn(B::Account) -> Option<&'a Positions<B>> + Copy,
 {
-    let mut currency_groups = HashMapOfVec::default();
+    let mut currency_groups = OrderedMapOfVec::default();
     let mut auto_postings =
         HashMap::<Option<B::Currency>, AnnotatedPosting<P, B::Currency>>::default();
     let mut unknown = Vec::default();
@@ -54,7 +54,7 @@ where
 
 pub(crate) fn categorize_with_auto_postings_and_unknowns<'p, B, P>(
     postings: &[&'p P],
-    currency_groups: &mut HashMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
+    currency_groups: &mut OrderedMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
     auto_postings: &mut HashMap<Option<B::Currency>, AnnotatedPosting<'p, P, B::Currency>>,
     unknown: &mut Vec<AnnotatedPosting<'p, P, B::Currency>>,
 ) -> Result<(), BookingError>
@@ -115,7 +115,7 @@ where
 
 fn infer_unknown_from_single_currency_group<'p, B, P>(
     unknown: AnnotatedPosting<'p, P, B::Currency>,
-    currency_groups: &mut HashMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
+    currency_groups: &mut OrderedMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
 ) where
     B: BookingTypes,
     P: PostingSpec<Types = B> + Debug,
@@ -154,7 +154,7 @@ fn infer_unknown_from_single_currency_group<'p, B, P>(
 pub(crate) fn infer_unknowns_from_account_inference<'a, 'p, B, P, I>(
     unknown: Vec<AnnotatedPosting<'p, P, B::Currency>>,
     inventory: I,
-    currency_groups: &mut HashMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
+    currency_groups: &mut OrderedMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
 ) -> Result<(), BookingError>
 where
     B: BookingTypes + 'a,
@@ -187,7 +187,7 @@ where
 }
 pub(crate) fn categorize_auto_postings<'p, B, P>(
     mut auto_postings: HashMap<Option<B::Currency>, AnnotatedPosting<'p, P, B::Currency>>,
-    currency_groups: &mut HashMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
+    currency_groups: &mut OrderedMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
 ) -> Result<(), BookingError>
 where
     B: BookingTypes,
@@ -221,7 +221,11 @@ where
             ));
         }
     } else {
-        for (bucket, auto_posting) in auto_postings.into_iter() {
+        // any group these add is booked in the order the postings were written
+        let mut auto_postings = auto_postings.into_iter().collect::<Vec<_>>();
+        auto_postings.sort_by_key(|(_, auto_posting)| auto_posting.idx);
+
+        for (bucket, auto_posting) in auto_postings {
             let bucket = bucket.unwrap();
 
             currency_groups.push_or_insert(bucket, auto_posting);

@@ -1,51 +1,57 @@
-use hashbrown::{HashMap, hash_map::Entry};
-use std::{fmt::Debug, hash::Hash, ops::Deref};
+use hashbrown::HashMap;
+use std::{fmt::Debug, hash::Hash};
 
 use super::{
     BookingTypes, CostSpec, Interpolated, Number, PostingSpec, PriceSpec, TransactionBookingError,
 };
 
+/// Values grouped by key, iterated in the order in which each key was first added.
+///
+/// The order decides which error a transaction gets, so it must not depend on hashing.
 #[derive(Debug)]
-pub(crate) struct HashMapOfVec<K, V>(HashMap<K, Vec<V>>);
+pub(crate) struct OrderedMapOfVec<K, V> {
+    groups: Vec<(K, Vec<V>)>,
+    // position of each key in `groups`
+    index: HashMap<K, usize>,
+}
 
-impl<K, V> HashMapOfVec<K, V> {
+impl<K, V> OrderedMapOfVec<K, V> {
     pub(crate) fn push_or_insert(&mut self, k: K, v: V)
     where
-        K: Eq + Hash,
+        K: Eq + Hash + Clone,
     {
-        use Entry::*;
+        if let Some(&i) = self.index.get(&k) {
+            self.groups[i].1.push(v);
+        } else {
+            self.index.insert(k.clone(), self.groups.len());
+            self.groups.push((k, vec![v]));
+        }
+    }
 
-        match self.0.entry(k) {
-            Occupied(mut occupied) => {
-                occupied.get_mut().push(v);
-            }
-            Vacant(vacant) => {
-                vacant.insert(vec![v]);
-            }
+    pub(crate) fn len(&self) -> usize {
+        self.groups.len()
+    }
+
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &K> {
+        self.groups.iter().map(|(k, _)| k)
+    }
+}
+
+impl<K, V> Default for OrderedMapOfVec<K, V> {
+    fn default() -> Self {
+        Self {
+            groups: Default::default(),
+            index: Default::default(),
         }
     }
 }
 
-impl<K, V> Default for HashMapOfVec<K, V> {
-    fn default() -> Self {
-        Self(Default::default())
-    }
-}
-
-impl<K, V> IntoIterator for HashMapOfVec<K, V> {
+impl<K, V> IntoIterator for OrderedMapOfVec<K, V> {
     type Item = (K, Vec<V>);
-    type IntoIter = hashbrown::hash_map::IntoIter<K, Vec<V>>;
+    type IntoIter = std::vec::IntoIter<Self::Item>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.0.into_iter()
-    }
-}
-
-impl<K, V> Deref for HashMapOfVec<K, V> {
-    type Target = HashMap<K, Vec<V>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
+        self.groups.into_iter()
     }
 }
 
