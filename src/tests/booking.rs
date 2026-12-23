@@ -1568,3 +1568,87 @@ fn test_overflow__sum_of_weights() {
         BookingError::Transaction(TransactionBookingError::Overflow),
     );
 }
+
+#[test]
+fn test_reduce__several_lots_fifo__other_currency_unchanged() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {100.00 USD, 2016-01-01}
+  Assets:Account          10 HOOL {120.00 USD, 2016-01-02}
+  Assets:Account          10 HOOL {110.00 USD, 2016-01-03}
+  Assets:Account          5 MSFT {50.00 USD, 2016-01-01}
+  Assets:Account          7 MSFT {60.00 USD, 2016-01-02}
+
+2016-05-02 * #apply
+  Assets:Account          -15 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          -10 HOOL {100.00 USD, 2016-01-01}
+  Assets:Account          -5 HOOL {120.00 USD, 2016-01-02}
+
+2016-01-01 * #ex
+  Assets:Account          5 HOOL {120.00 USD, 2016-01-02}
+  Assets:Account          10 HOOL {110.00 USD, 2016-01-03}
+  Assets:Account          5 MSFT {50.00 USD, 2016-01-01}
+  Assets:Account          7 MSFT {60.00 USD, 2016-01-02}
+"#,
+        Booking::Fifo,
+    );
+}
+
+#[test]
+fn test_reduce__several_lots_lifo__other_currency_unchanged() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {100.00 USD, 2016-01-01}
+  Assets:Account          10 HOOL {120.00 USD, 2016-01-02}
+  Assets:Account          10 HOOL {110.00 USD, 2016-01-03}
+  Assets:Account          5 MSFT {50.00 USD, 2016-01-01}
+  Assets:Account          7 MSFT {60.00 USD, 2016-01-02}
+
+2016-05-02 * #apply
+  Assets:Account          -15 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          -10 HOOL {110.00 USD, 2016-01-03}
+  Assets:Account          -5 HOOL {120.00 USD, 2016-01-02}
+
+2016-01-01 * #ex
+  Assets:Account          10 HOOL {100.00 USD, 2016-01-01}
+  Assets:Account          5 HOOL {120.00 USD, 2016-01-02}
+  Assets:Account          5 MSFT {50.00 USD, 2016-01-01}
+  Assets:Account          7 MSFT {60.00 USD, 2016-01-02}
+"#,
+        Booking::Lifo,
+    );
+}
+
+#[test]
+fn test_reduce__several_lots_hifo__other_currency_unchanged() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {100.00 USD, 2016-01-01}
+  Assets:Account          10 HOOL {120.00 USD, 2016-01-02}
+  Assets:Account          10 HOOL {110.00 USD, 2016-01-03}
+  Assets:Account          5 MSFT {50.00 USD, 2016-01-01}
+  Assets:Account          7 MSFT {60.00 USD, 2016-01-02}
+
+2016-05-02 * #apply
+  Assets:Account          -15 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          -10 HOOL {120.00 USD, 2016-01-02}
+  Assets:Account          -5 HOOL {110.00 USD, 2016-01-03}
+
+2016-01-01 * #ex
+  Assets:Account          10 HOOL {100.00 USD, 2016-01-01}
+  Assets:Account          5 HOOL {110.00 USD, 2016-01-03}
+  Assets:Account          5 MSFT {50.00 USD, 2016-01-01}
+  Assets:Account          7 MSFT {60.00 USD, 2016-01-02}
+"#,
+        Booking::Hifo,
+    );
+}

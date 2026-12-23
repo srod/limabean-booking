@@ -439,7 +439,7 @@ where
             .filter_map(|(i, units)| {
                 let position = &positions[i];
                 (units != B::Number::zero()).then_some(Position {
-                    currency: posting_currency.clone(),
+                    currency: position.currency.clone(),
                     units,
                     cost: position.cost.clone(),
                 })
