@@ -70,6 +70,7 @@ impl Error for TransactionBookingError {}
 pub enum PostingBookingError {
     AmbiguousAutoPost,
     AmbiguousMatches,
+    /// No longer returned: lots are matched only in the cost currency of the posting's group.
     MultipleCostCurrenciesMatch,
     CannotInferUnits,
     CannotInferCurrency,

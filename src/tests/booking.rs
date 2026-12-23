@@ -2202,3 +2202,145 @@ fn test_reduce__selling_all__lists_lots_in_the_order_the_method_takes_them() {
         assert_eq!(booked_lots(source, method), expected, "{method}");
     }
 }
+
+// A cost which names no currency matches only lots whose cost is in the currency the posting
+// balances in.
+#[test]
+fn test_reduce__unnamed_cost_currency__matches_lots_of_the_currency_group() {
+    for (method, ante, apply, ex) in [
+        (
+            Booking::Strict,
+            ["10 HOOL {1.00 EUR}", "10 HOOL {2.00 USD}"],
+            ["-4 HOOL {}", "4 EUR"],
+            ["6 HOOL {1.00 EUR}", "10 HOOL {2.00 USD}"],
+        ),
+        (
+            Booking::Strict,
+            ["10 HOOL {1.00 EUR}", "10 HOOL {2.00 USD}"],
+            ["-10 HOOL {2016-01-01}", "10 EUR"],
+            ["10 HOOL {2.00 USD}", "4 EUR"],
+        ),
+        (
+            Booking::Lifo,
+            ["10 HOOL {1.00 EUR}", "10 HOOL {2.00 USD}"],
+            ["-4 HOOL {}", "8 USD"],
+            ["10 HOOL {1.00 EUR}", "6 HOOL {2.00 USD}"],
+        ),
+        (
+            Booking::Fifo,
+            ["-10 HOOL {1.00 EUR}", "-10 HOOL {2.00 USD}"],
+            ["4 HOOL {}", "-4 EUR"],
+            ["-6 HOOL {1.00 EUR}", "-10 HOOL {2.00 USD}"],
+        ),
+        (
+            Booking::Strict,
+            ["5 HOOL {1.00 EUR, \"x\"}", "5 HOOL {2.00 USD, \"x\"}"],
+            ["-4 HOOL {\"x\"}", "8 USD"],
+            ["5 HOOL {1.00 EUR, \"x\"}", "1 HOOL {2.00 USD, \"x\"}"],
+        ),
+        (
+            Booking::Strict,
+            ["10 HOOL {1.00 EUR}", "10 HOOL {2.00 USD}"],
+            ["-4 HOOL {} @ 3.00 EUR", "12 EUR"],
+            ["6 HOOL {1.00 EUR}", "10 HOOL {2.00 USD}"],
+        ),
+    ] {
+        let [first, second] = ante;
+        let [sale, cash] = apply;
+        // the cash posted by the apply transaction is not in the account
+        let ex = ex
+            .iter()
+            .filter(|posting| posting.contains("HOOL"))
+            .map(|posting| format!("  Assets:Account          {posting}\n"))
+            .collect::<String>();
+        booking_test_ok(
+            &format!(
+                r#"
+2016-01-01 * #ante
+  Assets:Account          {first}
+  Assets:Account          {second}
+
+2016-05-02 * #apply
+  Assets:Account          {sale}
+  Assets:Cash             {cash}
+
+2016-01-01 * #ex
+{ex}  Assets:Cash             {cash}
+"#
+            ),
+            method,
+        );
+    }
+}
+
+#[test]
+fn test_reduce__unnamed_cost_currency__no_lot_in_the_currency_group() {
+    for (method, sale, cash, err) in [
+        (
+            Booking::Strict,
+            "-14 HOOL {}",
+            "14 EUR",
+            PostingBookingError::NotEnoughLotsToReduce,
+        ),
+        (
+            Booking::Strict,
+            "-4 HOOL {} @ 3.00 GBP",
+            "12 GBP",
+            PostingBookingError::NoPositionMatches,
+        ),
+        (
+            Booking::Strict,
+            "-4 HOOL {2016-01-01} @ 3.00 GBP",
+            "12 GBP",
+            PostingBookingError::NoPositionMatches,
+        ),
+        (
+            Booking::Fifo,
+            "-4 HOOL {}",
+            "4 GBP",
+            PostingBookingError::NoPositionMatches,
+        ),
+    ] {
+        booking_test_err(
+            &format!(
+                r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {{1.00 EUR}}
+  Assets:Account          10 HOOL {{2.00 USD}}
+
+2016-05-02 * #apply
+  Assets:Account          {sale}
+  Assets:Cash             {cash}
+"#
+            ),
+            method,
+            BookingError::Posting(0, err),
+        );
+    }
+}
+
+// The purchase is booked first and adds a lot of the same date in another currency.
+#[test]
+fn test_reduce__unnamed_cost_currency__beside_a_purchase_in_another() {
+    for _ in 0..ORDER_RUNS {
+        booking_test_ok(
+            r#"
+2016-01-01 * #ante
+  Assets:Account           8 HOOL {1.00 EUR}
+  Assets:Account           5 HOOL {2.00 EUR}
+
+2016-01-01 * #apply
+  Assets:Account           3 HOOL {1.25 USD}
+  Assets:Account         -13 HOOL {2016-01-01} @ 9.00 EUR
+  Assets:Cash             18 EUR
+  Assets:Cash          -3.75 USD
+
+2016-01-01 * #ex
+  Assets:Account           3 HOOL {1.25 USD}
+  Assets:Cash             18 EUR
+  Assets:Cash          -3.75 USD
+"#,
+            Booking::Strict,
+        );
+    }
+}

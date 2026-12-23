@@ -23,9 +23,11 @@ where
 ///
 /// `inventory` is what was held before the transaction, and `changed_by_earlier_groups` what the
 /// accounts hold which the groups booked before this one have changed. Lots are matched against
-/// what is left of both. Whether a posting reduces at all is judged on what was held before and
+/// what is left of both, among those whose cost is in `cost_currency`, the group's own: no other
+/// group touches those. Whether a posting reduces at all is judged on what was held before and
 /// this group's own reductions, whatever other groups have bought or sold.
 pub(crate) fn book_reductions<'a, 'c, 'p, B, P, T, I, M>(
+    cost_currency: &B::Currency,
     annotateds: Vec<AnnotatedPosting<'p, P, B::Currency>>,
     tolerance: &T,
     changed_by_earlier_groups: &'c Inventory<B>,
@@ -40,48 +42,27 @@ where
     M: Fn(B::Account) -> Booking + Copy,
 {
     let mut updated_inventory = HashMap::default();
-    // What was held before the transaction less this group's reductions, kept apart only for an
-    // account an earlier group has changed: for any other, that is what is left to match against.
-    let mut held_apart = HashMap::<B::Account, Positions<B>>::default();
     let mut costed_postings = Vec::default();
 
     for annotated in annotateds {
         let account = annotated.posting.account();
-        let earlier = changed_by_earlier_groups.get(&account);
+        let before = inventory(account.clone());
         let left = updated_inventory
             .get(&account)
-            .or(earlier)
-            .or_else(|| inventory(account.clone()));
-        let held = if earlier.is_some() {
-            held_apart
-                .get(&account)
-                .or_else(|| inventory(account.clone()))
-        } else {
-            left
-        };
-        let account_method = method(account.clone());
+            .or_else(|| changed_by_earlier_groups.get(&account))
+            .or(before);
 
         let Reduced {
             reducing_posting: costed_posting,
             updated_positions,
-        } = reduce(annotated, tolerance, account_method, held, left)?;
-
-        if earlier.is_some()
-            && let BookedOrUnbookedPosting::Booked(booked) = &costed_posting
-            && let Some(costs) = &booked.cost
-        {
-            let positions = held_apart
-                .entry(account.clone())
-                .or_insert_with(|| inventory(account.clone()).cloned().unwrap_or_default());
-            for (cost_currency, cost) in costs.iter() {
-                positions.accumulate(
-                    cost.units,
-                    booked.currency.clone(),
-                    Some((cost_currency, cost).into()),
-                    account_method,
-                )?;
-            }
-        }
+        } = reduce(
+            annotated,
+            cost_currency,
+            tolerance,
+            method(account.clone()),
+            before,
+            left,
+        )?;
 
         costed_postings.push(costed_posting);
         if let Some(updated_positions) = updated_positions {
@@ -106,9 +87,10 @@ where
 
 fn reduce<'a, 'p, B, P, T>(
     annotated: AnnotatedPosting<'p, P, B::Currency>,
+    cost_currency: &B::Currency,
     tolerance: &T,
     method: Booking,
-    held: Option<&Positions<B>>,
+    before: Option<&Positions<B>>,
     previous_positions: Option<&Positions<B>>,
 ) -> Result<Reduced<'p, B, P>, BookingError>
 where
@@ -123,17 +105,23 @@ where
             Some(posting_currency),
             Some(posting_units),
             Some(_posting_cost),
-            Some(held),
+            Some(before),
             Some(positions),
         ) = (
             &annotated.currency,
             annotated.posting.units(),
             annotated.posting.cost(),
-            held,
+            before,
             previous_positions,
         )
     {
-        if !is_potential_reduction(posting_units, posting_currency, held) {
+        if !is_potential_reduction(
+            posting_units,
+            posting_currency,
+            cost_currency,
+            before,
+            positions,
+        ) {
             return Ok(Reduced {
                 reducing_posting: Unbooked(annotated),
                 updated_positions: None,
@@ -141,7 +129,12 @@ where
         }
 
         // find positions whose costs match what we have
-        let mut matched = match_positions(posting_currency, annotated.posting.cost(), positions);
+        let mut matched = match_positions(
+            posting_currency,
+            cost_currency,
+            annotated.posting.cost(),
+            positions,
+        );
 
         if matched.is_empty() {
             return Err(BookingError::Posting(
@@ -218,29 +211,34 @@ where
     }
 }
 
-// do any positions in this currency have a sign opposite to ours?
+// Do any positions in this currency have a sign opposite to ours? Those with a cost in the
+// group's currency are judged on what its reductions have left, all others on what was held before
+// the transaction, which this group cannot have changed.
 fn is_potential_reduction<B>(
     posting_units: B::Number,
     posting_currency: &B::Currency,
-    previous_positions: &Positions<B>,
+    cost_currency: &B::Currency,
+    before: &Positions<B>,
+    left: &Positions<B>,
 ) -> bool
 where
     B: BookingTypes,
 {
-    if let Some(ann_sign) = posting_units.sign()
-        && previous_positions
-            .iter()
-            .filter(|pos| &pos.currency == posting_currency)
-            .any(|pos| {
-                pos.units
-                    .sign()
-                    .is_some_and(|pos_sign| pos_sign != ann_sign)
-            })
-    {
-        true
-    } else {
-        false
-    }
+    let Some(sign) = posting_units.sign() else {
+        return false;
+    };
+    let opposite_in = |positions: &Positions<B>, in_group: bool| {
+        positions.iter().any(|pos| {
+            &pos.currency == posting_currency
+                && pos
+                    .cost
+                    .as_ref()
+                    .is_some_and(|cost| &cost.currency == cost_currency)
+                    == in_group
+                && pos.units.sign().is_some_and(|held| held != sign)
+        })
+    };
+    opposite_in(left, true) || opposite_in(before, false)
 }
 
 fn reduce_matched_position<'a, 'p, B, P>(
@@ -352,19 +350,15 @@ where
     P: PostingSpec<Types = B> + Debug,
 {
     match method {
-        Booking::Fifo | Booking::Lifo | Booking::Hifo => {
-            let cost_currency = get_unique_cost_currency(posting_idx, positions, &matched)?;
-
-            reduce_ordered_positions(
-                posting_units,
-                posting_currency.clone(),
-                cost_currency,
-                posting,
-                posting_idx,
-                positions,
-                &matched,
-            )
-        }
+        Booking::Fifo | Booking::Lifo | Booking::Hifo => reduce_ordered_positions(
+            posting_units,
+            posting_currency.clone(),
+            cost_currency_of(positions, &matched),
+            posting,
+            posting_idx,
+            positions,
+            &matched,
+        ),
 
         Booking::StrictWithSize => {
             // not only do we filter to positions which match the posting units, but we take the oldest by cost date
@@ -537,7 +531,7 @@ where
 {
     use BookedOrUnbookedPosting::*;
 
-    let cost_currency = get_unique_cost_currency(posting_idx, positions, &matched)?;
+    let cost_currency = cost_currency_of(positions, &matched);
 
     let matched_set = matched.iter().copied().collect::<HashSet<_>>();
 
@@ -580,32 +574,22 @@ where
     ))
 }
 
-fn get_unique_cost_currency<B>(
-    posting_idx: usize,
-    positions: &Positions<B>,
-    matched: &[usize],
-) -> Result<B::Currency, BookingError>
+// Matched positions all have a cost in one currency, and there is at least one.
+fn cost_currency_of<B>(positions: &Positions<B>, matched: &[usize]) -> B::Currency
 where
     B: BookingTypes,
 {
-    let cost_currencies = matched
-        .iter()
-        .map(|i| positions[*i].cost.as_ref().unwrap().currency.clone())
-        .collect::<HashSet<_>>();
-
-    if cost_currencies.len() == 1 {
-        let cost_currency = cost_currencies.into_iter().next().unwrap();
-        Ok(cost_currency)
-    } else {
-        Err(BookingError::Posting(
-            posting_idx,
-            PostingBookingError::MultipleCostCurrenciesMatch,
-        ))
-    }
+    positions[matched[0]]
+        .cost
+        .as_ref()
+        .unwrap()
+        .currency
+        .clone()
 }
 
 fn match_positions<B, CS>(
     posting_currency: &B::Currency,
+    cost_currency: &B::Currency,
     cost_spec: Option<&CS>,
     positions: &Positions<B>,
 ) -> Vec<usize>
@@ -621,9 +605,9 @@ where
                 None
             } else {
                 match (pos.cost.as_ref(), cost_spec) {
-                    (Some(pos_cost), Some(cost_spec)) => {
-                        cost_matches_spec(pos_cost, cost_spec).then_some(i)
-                    }
+                    (Some(pos_cost), Some(cost_spec)) => (&pos_cost.currency == cost_currency
+                        && cost_matches_spec(pos_cost, cost_spec))
+                    .then_some(i),
                     _ => None,
                 }
             }
@@ -636,17 +620,12 @@ where
     B: BookingTypes,
     CS: CostSpec<Types = B>,
 {
+    // a currency the spec names is its group's, which the caller compares
     !(
         cost_spec.date().is_some_and(|date| date != cost.date)
             || cost_spec
-                .currency()
-                .is_some_and(|cost_spec_currency| cost_spec_currency != cost.currency)
-            || cost_spec
                 .per_unit()
                 .is_some_and(|cost_spec_units| cost_spec_units != cost.per_unit)
-            || cost_spec
-                .currency()
-                .is_some_and(|cost_spec_currency| cost_spec_currency != cost.currency)
             || cost_spec
                 .label()
                 .is_some_and(|cost_spec_label| cost.label != Some(cost_spec_label))

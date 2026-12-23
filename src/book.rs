@@ -176,6 +176,7 @@ where
         updated_inventory: updated_inventory_for_cur,
         postings: costed_postings,
     } = book_reductions(
+        &cur,
         annotated_postings,
         tolerance,
         &accumulator.updated_inventory,
