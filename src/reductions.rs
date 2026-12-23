@@ -438,7 +438,8 @@ where
             .enumerate()
             .filter_map(|(i, units)| {
                 let position = &positions[i];
-                (units != B::Number::zero()).then_some(Position {
+                // only a lot this sale emptied goes; a position which was already zero stays
+                (units != B::Number::zero() || units == position.units).then_some(Position {
                     currency: position.currency.clone(),
                     units,
                     cost: position.cost.clone(),

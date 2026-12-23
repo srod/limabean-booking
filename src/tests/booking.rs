@@ -1652,3 +1652,32 @@ fn test_reduce__several_lots_hifo__other_currency_unchanged() {
         Booking::Hifo,
     );
 }
+
+// a zero position makes a short sale of something not held an addition, so it must
+// outlive a sale over several lots earlier in the same transaction
+#[test]
+fn test_reduce__several_lots__zero_position_kept_for_short_sale() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {100.00 USD, 2016-01-01}
+  Assets:Account          10 HOOL {120.00 USD, 2016-01-02}
+  Assets:Account           0 AAPL
+
+2016-05-02 * #apply
+  Assets:Account         -15 HOOL {USD}
+  Assets:Account          -4 AAPL {200.00 USD}
+
+2016-05-02 * #booked
+  Assets:Account         -10 HOOL {100.00 USD, 2016-01-01}
+  Assets:Account          -5 HOOL {120.00 USD, 2016-01-02}
+  Assets:Account          -4 AAPL {200.00 USD, 2016-05-02}
+
+2016-01-01 * #ex
+  Assets:Account           0 AAPL
+  Assets:Account          -4 AAPL {200.00 USD, 2016-05-02}
+  Assets:Account           5 HOOL {120.00 USD, 2016-01-02}
+"#,
+        Booking::Fifo,
+    );
+}
