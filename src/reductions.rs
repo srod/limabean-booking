@@ -229,13 +229,14 @@ where
     };
     let opposite_in = |positions: &Positions<B>, in_group: bool| {
         positions.iter().any(|pos| {
-            &pos.currency == posting_currency
+            // the sign first: it is cheap, and rules out every lot when more is bought
+            pos.units.sign().is_some_and(|held| held != sign)
+                && &pos.currency == posting_currency
                 && pos
                     .cost
                     .as_ref()
                     .is_some_and(|cost| &cost.currency == cost_currency)
                     == in_group
-                && pos.units.sign().is_some_and(|held| held != sign)
         })
     };
     opposite_in(left, true) || opposite_in(before, false)
@@ -605,9 +606,10 @@ where
                 None
             } else {
                 match (pos.cost.as_ref(), cost_spec) {
-                    (Some(pos_cost), Some(cost_spec)) => (&pos_cost.currency == cost_currency
-                        && cost_matches_spec(pos_cost, cost_spec))
-                    .then_some(i),
+                    // the currency last, as comparing it costs more than what the spec names
+                    (Some(pos_cost), Some(cost_spec)) => (cost_matches_spec(pos_cost, cost_spec)
+                        && &pos_cost.currency == cost_currency)
+                        .then_some(i),
                     _ => None,
                 }
             }
