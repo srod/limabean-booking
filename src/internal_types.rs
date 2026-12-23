@@ -28,6 +28,13 @@ impl<K, V> OrderedMapOfVec<K, V> {
         }
     }
 
+    /// Reorder the values within each group; the groups keep their order.
+    pub(crate) fn sort_each_group_by_key<S: Ord>(&mut self, mut key: impl FnMut(&V) -> S) {
+        for (_, values) in &mut self.groups {
+            values.sort_by_key(&mut key);
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.groups.len()
     }

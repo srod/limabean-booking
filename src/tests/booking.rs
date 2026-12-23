@@ -1833,6 +1833,25 @@ fn test_reduce__lots_of_both_signs__only_the_opposite_sign_is_consumed() {
     }
 }
 
+// a posting whose currency is inferred (`{}`) keeps its place in its currency group: it takes
+// the oldest lot here, before the posting which names that lot
+#[test]
+fn test_order__inferred_posting_keeps_its_place_in_its_group() {
+    booking_test_err(
+        r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account          10 HOOL {2.00 USD, 2016-01-02}
+
+2016-05-02 * #apply
+  Assets:Account         -10 HOOL {}
+  Assets:Account         -10 HOOL {1.00 USD}
+"#,
+        Booking::Fifo,
+        BookingError::Posting(1, PostingBookingError::NoPositionMatches),
+    );
+}
+
 // enough runs that an order which changes from one run to the next cannot pass by luck
 const ORDER_RUNS: usize = 200;
 

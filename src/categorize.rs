@@ -49,6 +49,9 @@ where
 
     categorize_auto_postings(auto_postings, &mut currency_groups)?;
 
+    // inferred postings were added last, but a posting sees what those written before it did
+    currency_groups.sort_each_group_by_key(|annotated| annotated.idx);
+
     Ok(CategorizedByCurrency(currency_groups))
 }
 
