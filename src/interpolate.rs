@@ -73,7 +73,7 @@ where
 
 pub(crate) fn interpolate_from_annotated<'a, 'p, B, P, T>(
     date: B::Date,
-    currency: &B::Currency,
+    group_currency: &B::Currency,
     weight: B::Number,
     annotated: AnnotatedPosting<'p, P, B::Currency>,
     tolerance: &T,
@@ -93,7 +93,7 @@ where
         units(
             annotated.posting,
             weight,
-            currency,
+            group_currency,
             annotated.currency.as_ref(),
             tolerance,
         )?,
@@ -108,7 +108,7 @@ where
                     posting: annotated.posting,
                     idx: annotated.idx,
                     units: weight,
-                    currency: currency.clone(),
+                    currency: group_currency.clone(),
                     cost: None,
                     price: None,
                 },
@@ -124,7 +124,11 @@ where
             Some(cost),
             _,
         ) => {
-            match (annotated.cost_currency, per_unit) {
+            // a cost which names no currency (`{}`, `{date}`) is in the currency it balances in
+            let cost_currency = annotated.cost_currency.or_else(|| {
+                (per_unit.is_some() && group_currency != &currency).then(|| group_currency.clone())
+            });
+            match (cost_currency, per_unit) {
                 (Some(cost_currency), Some(conversion)) => {
                     if conversion.per_unit.sign() != Some(Sign::Negative) {
                         Ok((

@@ -1510,9 +1510,9 @@ fn test_price_rounding() {
 
 #[test]
 fn test_reduce__date_spec__depleted_inventory() {
-    // Posting 0 fully consumes the ante lot; posting 1 then tries to reduce a different
-    // date lot against now-empty inventory. Should give NoPositionMatches, not CannotInferCurrency.
-    booking_test_err(
+    // Posting 0 fully consumes the ante lot, so nothing is left for posting 1 to reduce: it
+    // adds a short lot, whose cost is what balances the transaction.
+    booking_test_ok(
         r#"
 2024-12-13 * #ante
   Assets:Account     6.74 GC { 1 USD }
@@ -1522,9 +1522,13 @@ fn test_reduce__date_spec__depleted_inventory() {
   Assets:Account     -6.74 GC { 2024-12-13 }
   Assets:Account     -0.21 GC { 2024-12-18 }
   Income:Other        6.95 USD
+
+2024-12-18 * #ex
+  Assets:Account     -0.21 GC { 1 USD, 2024-12-18 }
+  Income:Other        6.95 USD
+  Income:Other       -6.74 USD
 "#,
         Booking::Strict,
-        BookingError::Posting(1, PostingBookingError::NoPositionMatches),
     );
 }
 
@@ -1889,6 +1893,70 @@ fn test_reduce__currency_groups__another_groups_buy_back_does_not_count() {
 2016-05-02 * #apply
   Assets:Account          10 HOOL {1.00 USD}
   Assets:Account           5 HOOL {1.00 CAD}
+"#,
+        Booking::Strict,
+        BookingError::Posting(1, PostingBookingError::NoPositionMatches),
+    );
+}
+
+#[test]
+fn test_augment__after_selling_out__more_is_sold_short() {
+    for first in ["-10 HOOL {1.00 USD}", "-10 HOOL {}"] {
+        booking_test_ok(
+            &format!(
+                r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {{1.00 USD, 2016-01-01}}
+
+2016-05-02 * #apply
+  Assets:Account          {first}
+  Assets:Account          -5 HOOL {{2.00 USD}}
+  Assets:Account          -2 HOOL {{2.00 USD}}
+
+2016-05-02 * #booked
+  Assets:Account          -10 HOOL {{1.00 USD, 2016-01-01}}
+  Assets:Account          -5 HOOL {{2.00 USD, 2016-05-02}}
+  Assets:Account          -2 HOOL {{2.00 USD, 2016-05-02}}
+
+2016-01-01 * #ex
+  Assets:Account          -7 HOOL {{2.00 USD, 2016-05-02}}
+"#
+            ),
+            Booking::Strict,
+        );
+    }
+}
+
+#[test]
+fn test_augment__after_buying_back_all__more_is_bought() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account         -10 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account         -10 HOOL {2.00 USD, 2016-01-02}
+
+2016-05-02 * #apply
+  Assets:Account          20 HOOL {}
+  Assets:Account           5 HOOL {3.00 USD}
+
+2016-01-01 * #ex
+  Assets:Account           5 HOOL {3.00 USD, 2016-05-02}
+"#,
+        Booking::Fifo,
+    );
+}
+
+// selling out in one currency group does not make another group's sale an addition
+#[test]
+fn test_reduce__currency_groups__another_groups_sale_does_not_count() {
+    booking_test_err(
+        r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {1.00 USD}
+
+2016-05-02 * #apply
+  Assets:Account         -10 HOOL {1.00 USD}
+  Assets:Account          -5 HOOL {1.00 CAD}
 "#,
         Booking::Strict,
         BookingError::Posting(1, PostingBookingError::NoPositionMatches),

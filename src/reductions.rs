@@ -6,7 +6,7 @@ use crate::{BookingTypes, tolerance_residual};
 use super::{
     AnnotatedPosting, BookedOrUnbookedPosting, Booking, BookingError, Cost, CostSpec, Interpolated,
     Inventory, Number, Position, Positions, PostingBookingError, PostingCost, PostingCosts,
-    PostingSpec, Sign, Tolerance, TransactionBookingError,
+    PostingSpec, Tolerance, TransactionBookingError,
 };
 
 #[derive(Debug)]
@@ -132,18 +132,6 @@ where
         )
     {
         if !is_potential_reduction(posting_units, posting_currency, held) {
-            if posting_units.sign() == Some(Sign::Negative)
-                && !positions
-                    .iter()
-                    .any(|pos| &pos.currency == posting_currency)
-            {
-                // Reduction attempt against a currency completely depleted by earlier postings
-                // in the same transaction — the lot the user referenced does not exist.
-                return Err(BookingError::Posting(
-                    annotated.idx,
-                    PostingBookingError::NoPositionMatches,
-                ));
-            }
             return Ok(Reduced {
                 reducing_posting: Unbooked(annotated),
                 updated_positions: None,
