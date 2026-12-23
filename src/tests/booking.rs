@@ -2344,3 +2344,21 @@ fn test_reduce__unnamed_cost_currency__beside_a_purchase_in_another() {
         );
     }
 }
+
+// Nothing says which currency the cost is in, so the group is the commodity's own.
+#[test]
+fn test_reduce__unnamed_cost_currency__nothing_to_balance_in() {
+    booking_test_err(
+        r#"
+2016-01-01 * #ante
+  Assets:Account          10 HOOL {1.00 EUR}
+  Assets:Account          10 HOOL {2.00 USD}
+
+2016-05-02 * #apply
+  Assets:Account          -4 HOOL {}
+  Assets:Cash
+"#,
+        Booking::Strict,
+        BookingError::Posting(0, PostingBookingError::MultipleCostCurrenciesMatch),
+    );
+}

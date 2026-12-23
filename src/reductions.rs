@@ -137,10 +137,15 @@ where
         );
 
         if matched.is_empty() {
-            return Err(BookingError::Posting(
-                annotated.idx,
-                PostingBookingError::NoPositionMatches,
-            ));
+            // a group in the commodity's own currency is one nothing else could name
+            let error = if cost_currency == posting_currency
+                && several_cost_currencies(posting_currency, annotated.posting.cost(), positions)
+            {
+                PostingBookingError::MultipleCostCurrenciesMatch
+            } else {
+                PostingBookingError::NoPositionMatches
+            };
+            return Err(BookingError::Posting(annotated.idx, error));
         }
 
         // an account can hold lots of both signs, and the ordered methods consume only those
@@ -615,6 +620,30 @@ where
             }
         })
         .collect::<Vec<_>>()
+}
+
+// Do lots in more than one cost currency match what the spec names?
+fn several_cost_currencies<B, CS>(
+    posting_currency: &B::Currency,
+    cost_spec: Option<&CS>,
+    positions: &Positions<B>,
+) -> bool
+where
+    B: BookingTypes,
+    CS: CostSpec<Types = B> + Debug,
+{
+    let Some(cost_spec) = cost_spec else {
+        return false;
+    };
+    let mut currencies = positions
+        .iter()
+        .filter(|pos| &pos.currency == posting_currency)
+        .filter_map(|pos| pos.cost.as_ref())
+        .filter(|cost| cost_matches_spec(*cost, cost_spec))
+        .map(|cost| &cost.currency);
+    currencies
+        .next()
+        .is_some_and(|first| currencies.any(|other| other != first))
 }
 
 fn cost_matches_spec<B, CS>(cost: &Cost<B>, cost_spec: &CS) -> bool
