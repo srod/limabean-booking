@@ -24,9 +24,9 @@ use super::{Booking, positions_test};
 "#,
         Booking::Strict,
         &[
-            ("CAD", dec!(10.21), None),
-            ("GBP", dec!(-1.00), None),
             ("NZD", dec!(-19.50), None),
+            ("GBP", dec!(-1.00), None),
+            ("CAD", dec!(10.21), None),
         ],
     )]
 fn test_positions_no_cost(
@@ -54,11 +54,11 @@ fn test_positions_no_cost(
 "#,
         Booking::Strict,
         &[
+            ("MSFT", dec!(3), None),
             ("HOOL", dec!(6), Some((date!(2025-04-01), dec!(150.00), "NZD", None, false))),
             ("HOOL", dec!(3), Some((date!(2025-04-02), dec!(160.00), "NZD", None, false))),
-            ("MSFT", dec!(3), None),
-            ("MSFT", dec!(1), Some((date!(2025-03-31), dec!(260.00), "USD", None, false))),
             ("MSFT", dec!(1), Some((date!(2025-04-03), dec!(560.00), "GBP", None, false))),
+            ("MSFT", dec!(1), Some((date!(2025-03-31), dec!(260.00), "USD", None, false))),
         ],
     )]
 fn test_positions_cost_strict(
@@ -86,11 +86,11 @@ fn test_positions_cost_strict(
 "#,
         Booking::None,
         &[
+            ("MSFT", dec!(3), None),
+            ("MSFT", dec!(1), Some((date!(2025-04-03), dec!(560.00), "GBP", None, false))),
             ("HOOL", dec!(5), Some((date!(2025-04-01), dec!(150.00), "NZD", None, false))),
             ("HOOL", dec!(3), Some((date!(2025-04-02), dec!(160.00), "NZD", None, false))),
             ("HOOL", dec!(1), Some((date!(2025-04-01), dec!(150.00), "NZD", None, false))),
-            ("MSFT", dec!(3), None),
-            ("MSFT", dec!(1), Some((date!(2025-04-03), dec!(560.00), "GBP", None, false))),
             ("MSFT", dec!(1), Some((date!(2025-03-31), dec!(260.00), "USD", None, false))),
         ],
     )]

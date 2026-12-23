@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 use super::{
-    Booking, BookingError, PostingBookingError, TransactionBookingError, booking_test_err,
-    booking_test_ok,
+    Booking, BookingError, PostingBookingError, TransactionBookingError, booked_lots,
+    booking_test_err, booking_test_ok,
 };
 
 // These tests were lifted from:
@@ -1664,9 +1664,9 @@ fn test_reduce__several_lots__zero_position_kept_for_short_sale() {
     booking_test_ok(
         r#"
 2016-01-01 * #ante
+  Assets:Account           0 AAPL
   Assets:Account          10 HOOL {100.00 USD, 2016-01-01}
   Assets:Account          10 HOOL {120.00 USD, 2016-01-02}
-  Assets:Account           0 AAPL
 
 2016-05-02 * #apply
   Assets:Account         -15 HOOL {USD}
@@ -1679,8 +1679,8 @@ fn test_reduce__several_lots__zero_position_kept_for_short_sale() {
 
 2016-01-01 * #ex
   Assets:Account           0 AAPL
-  Assets:Account          -4 AAPL {200.00 USD, 2016-05-02}
   Assets:Account           5 HOOL {120.00 USD, 2016-01-02}
+  Assets:Account          -4 AAPL {200.00 USD, 2016-05-02}
 "#,
         Booking::Fifo,
     );
@@ -1872,9 +1872,9 @@ fn test_reduce__currency_groups__another_groups_purchase_is_not_reduced() {
   Assets:Account          {first}
   Assets:Account          {second}
 
-2016-01-01 * #ex
-  Assets:Account           5 HOOL {{1.00 USD, 2016-05-02}}
-  Assets:Account          -3 HOOL {{1.00 CAD, 2016-05-02}}
+2016-05-02 * #ex
+  Assets:Account          {first}
+  Assets:Account          {second}
 "#
             ),
             Booking::Strict,
@@ -2060,5 +2060,145 @@ fn test_order__groups_of_auto_postings() {
             Booking::Strict,
             BookingError::Posting(0, PostingBookingError::CannotInferCurrency),
         );
+    }
+}
+
+// Lots which the method ranks equal are taken in the order they were added, whatever their cost.
+#[test]
+fn test_reduce__tied_lots__fifo_takes_the_first_added() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account           1 HOOL {3.00 USD}
+  Assets:Account           1 HOOL {2.00 USD}
+
+2016-05-02 * #apply
+  Assets:Account          -1 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          -1 HOOL {3.00 USD, 2016-01-01}
+
+2016-01-01 * #ex
+  Assets:Account           1 HOOL {2.00 USD, 2016-01-01}
+"#,
+        Booking::Fifo,
+    );
+}
+
+#[test]
+fn test_reduce__tied_lots__lifo_does_not_reverse_one_date() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account           1 HOOL {2.00 USD}
+  Assets:Account           1 HOOL {3.00 USD}
+  Assets:Account           1 HOOL {1.00 USD}
+
+2016-05-02 * #apply
+  Assets:Account          -1 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          -1 HOOL {2.00 USD, 2016-01-01}
+
+2016-01-01 * #ex
+  Assets:Account           1 HOOL {3.00 USD, 2016-01-01}
+  Assets:Account           1 HOOL {1.00 USD, 2016-01-01}
+"#,
+        Booking::Lifo,
+    );
+}
+
+#[test]
+fn test_reduce__tied_lots__hifo_ignores_date_and_label() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account           1 HOOL {3.00 USD, 2016-01-01, "z"}
+  Assets:Account           1 HOOL {3.00 USD, 2015-01-01, "a"}
+
+2016-05-02 * #apply
+  Assets:Account          -1 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          -1 HOOL {3.00 USD, 2016-01-01, "z"}
+
+2016-01-01 * #ex
+  Assets:Account           1 HOOL {3.00 USD, 2015-01-01, "a"}
+"#,
+        Booking::Hifo,
+    );
+}
+
+#[test]
+fn test_reduce__tied_lots__strict_with_size_takes_the_first_added() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account           2 HOOL {3.00 USD}
+  Assets:Account           2 HOOL {2.00 USD}
+  Assets:Account           1 HOOL {1.00 USD}
+
+2016-05-02 * #apply
+  Assets:Account          -2 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account          -2 HOOL {3.00 USD, 2016-01-01}
+
+2016-01-01 * #ex
+  Assets:Account           2 HOOL {2.00 USD, 2016-01-01}
+  Assets:Account           1 HOOL {1.00 USD, 2016-01-01}
+"#,
+        Booking::StrictWithSize,
+    );
+}
+
+#[test]
+fn test_augment__a_held_lot_keeps_its_place_and_a_sold_out_one_goes_last() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account           1 HOOL {3.00 USD}
+  Assets:Account           1 HOOL {2.00 USD}
+  Assets:Account           1 HOOL {1.00 USD}
+
+2016-01-01 * #apply-combined
+  Assets:Account           1 HOOL {3.00 USD}
+  Assets:Account          -1 HOOL {2.00 USD}
+
+2016-01-01 * #apply-combined
+  Assets:Account           1 HOOL {2.00 USD}
+
+2016-01-01 * #apply-combined
+  Assets:Account          -3 HOOL {}
+
+2016-01-01 * #ex
+  Assets:Account           1 HOOL {2.00 USD, 2016-01-01}
+"#,
+        Booking::Fifo,
+    );
+}
+
+#[test]
+fn test_reduce__selling_all__lists_lots_in_the_order_the_method_takes_them() {
+    let source = r#"
+2016-01-01 * #ante
+  Assets:Account           1 HOOL {3.00 USD, 2016-01-02}
+  Assets:Account           1 HOOL {2.00 USD, 2016-01-01}
+  Assets:Account           1 HOOL {4.00 USD, 2016-01-02}
+
+2016-05-02 * #apply
+  Assets:Account          -3 HOOL {}
+"#;
+    let three = "-1 {3.00 USD, 2016-01-02}";
+    let two = "-1 {2.00 USD, 2016-01-01}";
+    let four = "-1 {4.00 USD, 2016-01-02}";
+    for (method, expected) in [
+        (Booking::Strict, [three, two, four]),
+        (Booking::StrictWithSize, [three, two, four]),
+        (Booking::Fifo, [two, three, four]),
+        (Booking::Lifo, [three, four, two]),
+        (Booking::Hifo, [four, three, two]),
+    ] {
+        assert_eq!(booked_lots(source, method), expected, "{method}");
     }
 }

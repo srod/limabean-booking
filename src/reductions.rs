@@ -1,5 +1,5 @@
 use hashbrown::{HashMap, HashSet};
-use std::{fmt::Debug, iter::once};
+use std::{cmp::Reverse, fmt::Debug, iter::once};
 
 use crate::{BookingTypes, tolerance_residual};
 
@@ -156,6 +156,9 @@ where
             matched.retain(|i| positions[*i].units.sign() != posting_units.sign());
             check_sufficient_matched_units(posting_units, annotated.idx, positions, &matched)?;
         }
+        // the order the lots are taken and listed in; the sorts are stable, so lots which tie
+        // stay in the order they were added
+        sort_by_method(&mut matched, positions, method);
 
         if matched.len() == 1 {
             let (reducing_posting, updated_positions) = reduce_matched_position(
@@ -341,7 +344,7 @@ fn reduce_multiple_positions<'a, 'p, B, P>(
     posting: &'p P,
     posting_idx: usize,
     positions: &Positions<B>,
-    mut matched: Vec<usize>,
+    matched: Vec<usize>,
     method: Booking,
 ) -> Result<(BookedOrUnbookedPosting<'p, B, P>, Positions<B>), BookingError>
 where
@@ -351,21 +354,6 @@ where
     match method {
         Booking::Fifo | Booking::Lifo | Booking::Hifo => {
             let cost_currency = get_unique_cost_currency(posting_idx, positions, &matched)?;
-
-            // all that differs between the [FLH]ifo methods is the order in which we select matched postings for reduction
-            if method == Booking::Lifo {
-                matched.reverse();
-            } else if method == Booking::Hifo {
-                // sort by cost per-unit, greater first
-                matched.sort_by(|i, j| {
-                    positions[*j]
-                        .cost
-                        .as_ref()
-                        .unwrap()
-                        .per_unit
-                        .cmp(&positions[*i].cost.as_ref().unwrap().per_unit)
-                });
-            }
 
             reduce_ordered_positions(
                 posting_units,
@@ -380,27 +368,19 @@ where
 
         Booking::StrictWithSize => {
             // not only do we filter to positions which match the posting units, but we take the oldest by cost date
-            let mut matched_with_size = matched
+            let oldest_of_size = matched
                 .into_iter()
                 .filter(|i| positions[*i].units == -posting_units)
-                .collect::<Vec<_>>();
-            matched_with_size.sort_by(|i, j| {
-                positions[*i]
-                    .cost
-                    .as_ref()
-                    .unwrap()
-                    .date
-                    .cmp(&positions[*j].cost.as_ref().unwrap().date)
-            });
+                .min_by_key(|i| positions[*i].cost.as_ref().unwrap().date);
 
-            if !matched_with_size.is_empty() {
+            if let Some(oldest) = oldest_of_size {
                 reduce_matched_position(
                     posting_units,
                     posting_currency,
                     posting,
                     posting_idx,
                     positions,
-                    matched_with_size[0],
+                    oldest,
                 )
             } else {
                 Err(BookingError::Posting(
@@ -414,6 +394,20 @@ where
             posting_idx,
             PostingBookingError::AmbiguousMatches,
         )),
+    }
+}
+
+// Every matched position has a cost.
+fn sort_by_method<B>(matched: &mut [usize], positions: &Positions<B>, method: Booking)
+where
+    B: BookingTypes,
+{
+    let cost = |i: &usize| positions[*i].cost.as_ref().unwrap();
+    match method {
+        Booking::Fifo => matched.sort_by_key(|i| cost(i).date),
+        Booking::Lifo => matched.sort_by_key(|i| Reverse(cost(i).date)),
+        Booking::Hifo => matched.sort_by_key(|i| Reverse(cost(i).per_unit)),
+        Booking::Strict | Booking::StrictWithSize | Booking::None | Booking::Average => {}
     }
 }
 

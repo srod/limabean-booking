@@ -148,6 +148,56 @@ fn booking_test(source: &str, method: Booking, expected_err: Option<BookingError
     }
 }
 
+/// The lots the `#apply` transaction books after the `#ante` one, in the order it lists them,
+/// which the set comparison of `#booked` does not see.
+pub(crate) fn booked_lots(source: &str, method: Booking) -> Vec<String> {
+    let sources = parser::BeancountSources::from(source);
+    let parser = parser::BeancountParser::new(&sources);
+    let parser::ParseSuccess {
+        directives,
+        options,
+        ..
+    } = parser
+        .parse()
+        .unwrap_or_else(|_| panic!("unexpected parse failure in test data"));
+    let tolerance: LimaTolerance = (&options).into();
+
+    let (date, ante, _) = get_postings(&directives, ANTE_TAG)
+        .next()
+        .expect("missing ante tag in test data");
+    let inventory = book_with_residuals(date, &ante, &tolerance, |_| None, |_| method)
+        .unwrap()
+        .bookings
+        .updated_inventory;
+    let (date, apply, _) = get_postings(&directives, APPLY_TAG)
+        .next()
+        .expect("missing apply tag in test data");
+    book_with_residuals(
+        date,
+        &apply,
+        &tolerance,
+        |account| inventory.get(&account),
+        |_| method,
+    )
+    .unwrap()
+    .bookings
+    .interpolated_postings
+    .into_iter()
+    .filter_map(|posting| posting.cost)
+    .flat_map(|costs| {
+        costs
+            .into_currency_costs()
+            .map(|(currency, cost)| {
+                format!(
+                    "{} {{{} {currency}, {}}}",
+                    cost.units, cost.per_unit, cost.date
+                )
+            })
+            .collect::<Vec<_>>()
+    })
+    .collect()
+}
+
 fn ordinal(i: usize) -> String {
     format!(
         "{}{}",

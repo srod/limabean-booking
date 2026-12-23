@@ -506,14 +506,6 @@ where
         Self(positions)
     }
 
-    pub(crate) fn get_mut(&mut self, i: usize) -> Option<&mut Position<B>> {
-        self.0.get_mut(i)
-    }
-
-    pub(crate) fn insert(&mut self, i: usize, element: Position<B>) {
-        self.0.insert(i, element)
-    }
-
     pub fn units(&self) -> Result<HashMap<&B::Currency, B::Number>, TransactionBookingError> {
         let mut units_by_currency = HashMap::default();
         for Position {
@@ -530,6 +522,8 @@ where
         Ok(units_by_currency)
     }
 
+    /// Add `units` to the position they belong to, or as a new position after all the others:
+    /// positions stay in the order they were added, which is the order booking breaks ties in.
     pub fn accumulate(
         &mut self,
         units: B::Number,
@@ -537,75 +531,38 @@ where
         cost: Option<Cost<B>>,
         method: Booking,
     ) -> Result<(), TransactionBookingError> {
-        use Ordering::*;
-
-        let insertion_idx = match method {
+        let held = match method {
             Booking::Strict
             | Booking::StrictWithSize
             | Booking::Fifo
             | Booking::Lifo
-            | Booking::Hifo => {
-                self.binary_search_by(|existing| match &existing.currency.cmp(&currency) {
-                    ordering @ (Less | Greater) => *ordering,
-                    Equal => match (&existing.cost, &cost) {
-                        (None, None) => Equal,
-                        (Some(_), None) => Greater,
-                        (None, Some(_)) => Less,
-                        (Some(existing_cost), Some(cost)) => {
-                            existing_cost.partial_cmp(cost).unwrap_or(Equal)
-                        }
-                    },
-                })
-            }
-            Booking::None => {
-                self.binary_search_by(|existing| match &existing.currency.cmp(&currency) {
-                    ordering @ (Less | Greater) => *ordering,
-                    Equal => match (&existing.cost, &cost) {
-                        (None, None) => Equal,
-                        (Some(_), None) => Greater,
-                        (_, Some(_)) => Less,
-                    },
-                })
-            }
+            | Booking::Hifo => true,
+            // every cost is kept apart
+            Booking::None => cost.is_none(),
             Booking::Average => todo!("average booking method is not yet implemented"),
-        };
-
-        match (insertion_idx, cost) {
-            (Ok(i), None) => {
-                let position = self.get_mut(i).unwrap();
-                position.units = position
-                    .units
-                    .checked_add(units)
-                    .ok_or(TransactionBookingError::Overflow)?;
-                Ok(())
-            }
-            (Ok(i), Some(_cost)) => {
-                let position = self.get_mut(i).unwrap();
-                position.units = position
-                    .units
-                    .checked_add(units)
-                    .ok_or(TransactionBookingError::Overflow)?;
-                Ok(())
-            }
-            (Err(i), None) => {
-                let position = Position {
-                    units,
-                    currency,
-                    cost: None,
-                };
-                self.insert(i, position);
-                Ok(())
-            }
-            (Err(i), Some(cost)) => {
-                let position = Position {
-                    units,
-                    currency,
-                    cost: Some(cost),
-                };
-                self.insert(i, position);
-                Ok(())
-            }
         }
+        // the latest lots are the likeliest to be added to
+        .then(|| {
+            self.0
+                .iter_mut()
+                .rev()
+                .find(|held| held.cost == cost && held.currency == currency)
+        })
+        .flatten();
+
+        if let Some(position) = held {
+            position.units = position
+                .units
+                .checked_add(units)
+                .ok_or(TransactionBookingError::Overflow)?;
+        } else {
+            self.0.push(Position {
+                units,
+                currency,
+                cost,
+            });
+        }
+        Ok(())
     }
 }
 
