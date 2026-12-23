@@ -184,6 +184,7 @@ where
                 .get(&account)
                 .or_else(|| inventory(account.clone()))
         },
+        inventory,
         method,
     )?;
 

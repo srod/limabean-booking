@@ -1852,6 +1852,49 @@ fn test_order__inferred_posting_keeps_its_place_in_its_group() {
     );
 }
 
+// whether a posting reduces is judged on what was held before the transaction and what its own
+// currency group has done, not on what another group bought
+#[test]
+fn test_reduce__currency_groups__another_groups_purchase_is_not_reduced() {
+    for postings in [
+        ["5 HOOL {1.00 USD}", "-3 HOOL {1.00 CAD}"],
+        ["-3 HOOL {1.00 CAD}", "5 HOOL {1.00 USD}"],
+    ] {
+        let [first, second] = postings;
+        booking_test_ok(
+            &format!(
+                r#"
+2016-05-02 * #apply
+  Assets:Account          {first}
+  Assets:Account          {second}
+
+2016-01-01 * #ex
+  Assets:Account           5 HOOL {{1.00 USD, 2016-05-02}}
+  Assets:Account          -3 HOOL {{1.00 CAD, 2016-05-02}}
+"#
+            ),
+            Booking::Strict,
+        );
+    }
+}
+
+// nor on what another group bought back
+#[test]
+fn test_reduce__currency_groups__another_groups_buy_back_does_not_count() {
+    booking_test_err(
+        r#"
+2016-01-01 * #ante
+  Assets:Account         -10 HOOL {1.00 USD}
+
+2016-05-02 * #apply
+  Assets:Account          10 HOOL {1.00 USD}
+  Assets:Account           5 HOOL {1.00 CAD}
+"#,
+        Booking::Strict,
+        BookingError::Posting(1, PostingBookingError::NoPositionMatches),
+    );
+}
+
 // enough runs that an order which changes from one run to the next cannot pass by luck
 const ORDER_RUNS: usize = 200;
 

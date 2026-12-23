@@ -19,20 +19,29 @@ where
     pub(crate) postings: Vec<BookedOrUnbookedPosting<'p, B, P>>,
 }
 
-pub(crate) fn book_reductions<'a, 'p, B, P, T, I, M>(
+/// Book the reductions among one currency group's postings.
+///
+/// `inventory` is what is left to match against. `held_before` is what was held before the
+/// transaction: with this group's own reductions, it decides which postings are reductions at all,
+/// whatever other groups have bought or sold.
+pub(crate) fn book_reductions<'a, 'h, 'p, B, P, T, I, H, M>(
     annotateds: Vec<AnnotatedPosting<'p, P, B::Currency>>,
     tolerance: &T,
     inventory: I,
+    held_before: H,
     method: M,
 ) -> Result<Reductions<'p, B, P>, BookingError>
 where
-    B: BookingTypes + 'a,
+    B: BookingTypes + 'a + 'h,
     P: PostingSpec<Types = B> + Debug,
     T: Tolerance<Types = B>,
     I: Fn(B::Account) -> Option<&'a Positions<B>> + Copy,
+    H: Fn(B::Account) -> Option<&'h Positions<B>> + Copy,
     M: Fn(B::Account) -> Booking + Copy,
 {
     let mut updated_inventory = HashMap::default();
+    // `held_before` with this group's reductions, for the accounts it has reduced
+    let mut own_view = HashMap::<B::Account, Positions<B>>::default();
     let mut costed_postings = Vec::default();
 
     for annotated in annotateds {
@@ -41,11 +50,36 @@ where
             .get(&account)
             .or_else(|| inventory(account.clone()));
         let account_method = method(account.clone());
+        let held = own_view
+            .get(&account)
+            .or_else(|| held_before(account.clone()));
 
         let Reduced {
             reducing_posting: costed_posting,
             updated_positions,
-        } = reduce(annotated, tolerance, account_method, previous_positions)?;
+        } = reduce(
+            annotated,
+            tolerance,
+            account_method,
+            held,
+            previous_positions,
+        )?;
+
+        if let BookedOrUnbookedPosting::Booked(booked) = &costed_posting
+            && let Some(costs) = &booked.cost
+        {
+            let view = own_view
+                .entry(account.clone())
+                .or_insert_with(|| held_before(account.clone()).cloned().unwrap_or_default());
+            for (cost_currency, cost) in costs.iter() {
+                view.accumulate(
+                    cost.units,
+                    booked.currency.clone(),
+                    Some((cost_currency, cost).into()),
+                    account_method,
+                )?;
+            }
+        }
 
         costed_postings.push(costed_posting);
         if let Some(updated_positions) = updated_positions {
@@ -72,6 +106,7 @@ fn reduce<'a, 'p, B, P, T>(
     annotated: AnnotatedPosting<'p, P, B::Currency>,
     tolerance: &T,
     method: Booking,
+    held: Option<&Positions<B>>,
     previous_positions: Option<&Positions<B>>,
 ) -> Result<Reduced<'p, B, P>, BookingError>
 where
@@ -82,14 +117,21 @@ where
     use BookedOrUnbookedPosting::*;
 
     if method != Booking::None
-        && let (Some(posting_currency), Some(posting_units), Some(_posting_cost), Some(positions)) = (
+        && let (
+            Some(posting_currency),
+            Some(posting_units),
+            Some(_posting_cost),
+            Some(held),
+            Some(positions),
+        ) = (
             &annotated.currency,
             annotated.posting.units(),
             annotated.posting.cost(),
+            held,
             previous_positions,
         )
     {
-        if !is_potential_reduction(posting_units, posting_currency, positions) {
+        if !is_potential_reduction(posting_units, posting_currency, held) {
             if posting_units.sign() == Some(Sign::Negative)
                 && !positions
                     .iter()
