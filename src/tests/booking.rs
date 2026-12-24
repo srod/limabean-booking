@@ -2039,7 +2039,7 @@ fn test_order__groups_of_auto_postings() {
   Assets:Other               {2.00 EUR}
 "#,
             Booking::Strict,
-            BookingError::Posting(0, PostingBookingError::TooManyMissingNumbers),
+            BookingError::Posting(0, PostingBookingError::CannotInferAnything),
         );
         booking_test_err(
             r#"
@@ -2048,7 +2048,7 @@ fn test_order__groups_of_auto_postings() {
   Assets:Account             {USD}
 "#,
             Booking::Strict,
-            BookingError::Posting(0, PostingBookingError::CannotInferCurrency),
+            BookingError::Posting(0, PostingBookingError::CannotInferAnything),
         );
     }
 }

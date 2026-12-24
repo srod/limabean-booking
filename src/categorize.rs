@@ -34,6 +34,21 @@ where
         &mut unknown,
     );
 
+    // one which names neither units nor currency, yet is no auto posting, takes the commodity of
+    // its account, and there is none to take unless the account holds exactly one
+    let mut held = HashMap::default();
+    if let Some((idx, _)) = postings.iter().enumerate().find(|(_, posting)| {
+        posting.units().is_none()
+            && posting.currency().is_none()
+            && (posting.cost().is_some() || posting.price().is_some())
+            && account_currency(posting.account(), inventory, &mut held).is_none()
+    }) {
+        return Err(BookingError::Posting(
+            idx,
+            PostingBookingError::CannotInferAnything,
+        ));
+    }
+
     // if we have a single unknown posting and all others are of the same currency,
     // infer that for the unknown
     if unknown.len() == 1 && currency_groups.len() == 1 {

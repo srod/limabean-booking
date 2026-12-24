@@ -230,6 +230,26 @@ fn a_posting_with_braces_alone_lacks_numbers_and_is_no_auto_posting() {
 }
 
 #[test]
+fn without_units_or_currency_the_account_must_hold_exactly_one_commodity() {
+    for held in [
+        "  Assets:X  1 USD\n  Assets:C  -1 USD",
+        "  Assets:S  10 AAA {1 EUR}\n  Assets:C  -10 EUR\n  Assets:S  5 USD\n  Assets:C  -5 USD",
+    ] {
+        let source = format!(
+            "\n2026-01-02 *\n{held}\n\n2026-01-04 *\n  Assets:S  {{EUR}}\n  Assets:C  5 EUR\n"
+        );
+        assert_eq!(
+            booked(&source, &[]),
+            Err(BookingError::Posting(
+                0,
+                PostingBookingError::CannotInferAnything
+            )),
+            "{held}"
+        );
+    }
+}
+
+#[test]
 fn units_left_out_with_nothing_left_for_them_add_nothing() {
     let paid = "  Assets:C  -100 EUR\n  Assets:C  100 EUR\n";
     for posting in ["Assets:X  BBB {3 EUR}", "Assets:X  BBB @ 3 EUR"] {
