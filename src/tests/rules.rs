@@ -233,6 +233,8 @@ fn a_posting_with_braces_alone_lacks_numbers_and_is_no_auto_posting() {
 fn without_units_or_currency_the_account_must_hold_exactly_one_commodity() {
     for held in [
         "  Assets:X  1 USD\n  Assets:C  -1 USD",
+        "  Assets:S  0 AAA",
+        "  Assets:S  5 AAA\n  Assets:S  -5 AAA",
         "  Assets:S  10 AAA {1 EUR}\n  Assets:C  -10 EUR\n  Assets:S  5 USD\n  Assets:C  -5 USD",
     ] {
         let source = format!(

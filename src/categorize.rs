@@ -2,7 +2,7 @@ use hashbrown::{HashMap, HashSet};
 use std::fmt::Debug;
 
 use super::{
-    AnnotatedPosting, BookingError, BookingTypes, CostSpec, OrderedMapOfVec, Positions,
+    AnnotatedPosting, BookingError, BookingTypes, CostSpec, Number, OrderedMapOfVec, Positions,
     PostingBookingError, PostingSpec, PriceSpec, TransactionBookingError,
 };
 
@@ -288,8 +288,10 @@ where
 {
     account_currency.get(&account).cloned().unwrap_or_else(|| {
         let currency = if let Some(positions) = inventory(account.clone()) {
+            // a zero of something is nothing held of it
             let currencies = positions
                 .iter()
+                .filter(|pos| pos.units.sign().is_some())
                 .map(|pos| pos.currency.clone())
                 .collect::<HashSet<B::Currency>>();
 
