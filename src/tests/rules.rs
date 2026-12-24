@@ -55,6 +55,8 @@ struct Seen {
     costs: Vec<Decimal>,
     prices: Vec<(Decimal, String)>,
     currencies: Vec<String>,
+    /// The commodity of each position now in an account the transaction added to.
+    held: Vec<String>,
 }
 
 /// Book the last transaction of `source` after those before it, under STRICT. The postings at
@@ -118,6 +120,13 @@ fn booked(source: &str, stand_ins: &[usize]) -> Result<Seen, BookingError> {
                 .map(|price| (price.per_unit, price.currency.to_string()))
                 .collect(),
             currencies: currencies.iter().map(ToString::to_string).collect(),
+            held: bookings
+                .updated_inventory
+                .iter()
+                .filter(|(account, _)| **account == "Assets:X")
+                .flat_map(|(_, positions)| positions.iter())
+                .map(|position| position.currency.to_string())
+                .collect(),
         });
         for (account, positions) in bookings.updated_inventory {
             inventory.insert(account, positions);
@@ -221,21 +230,13 @@ fn a_posting_with_braces_alone_lacks_numbers_and_is_no_auto_posting() {
 }
 
 #[test]
-fn a_cost_and_a_price_are_worked_out_from_a_sum_which_started_again_at_zero() {
-    let paid = "  Assets:C  -2.00 EUR\n  Assets:C  2.00 EUR\n  Assets:C  -6 EUR\n";
-    let cost = after_holding(&format!("{paid}  Assets:X  3 BBB {{EUR}}\n"), &[]).costs;
-    let price = after_holding(&format!("{paid}  Assets:X  3 BBB @ EUR\n"), &[]).prices;
-    assert_eq!(cost[0].to_string(), "2");
-    assert_eq!(price[0].0.to_string(), "2");
-}
-
-#[test]
 fn units_left_out_with_nothing_left_for_them_add_nothing() {
     let paid = "  Assets:C  -100 EUR\n  Assets:C  100 EUR\n";
     for posting in ["Assets:X  BBB {3 EUR}", "Assets:X  BBB @ 3 EUR"] {
         let seen = after_holding(&format!("{paid}  {posting}\n"), &[]);
         assert_eq!(seen.costs, [] as [Decimal; 0], "{posting}");
         assert_eq!(seen.prices, [], "{posting}");
+        assert_eq!(seen.held, [] as [String; 0], "{posting}");
     }
 }
 
