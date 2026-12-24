@@ -544,23 +544,30 @@ where
         // the latest lots are the likeliest to be added to
         .then(|| {
             self.0
-                .iter_mut()
-                .rev()
-                .find(|held| held.cost == cost && held.currency == currency)
+                .iter()
+                .rposition(|held| held.cost == cost && held.currency == currency)
         })
         .flatten();
 
-        if let Some(position) = held {
+        let at_cost = cost.is_some();
+        let at = if let Some(at) = held {
+            let position = &mut self.0[at];
             position.units = position
                 .units
                 .checked_add(units)
                 .ok_or(TransactionBookingError::Overflow)?;
+            at
         } else {
             self.0.push(Position {
                 units,
                 currency,
                 cost,
             });
+            self.0.len() - 1
+        };
+        // a lot of no units is no lot, while a zero of something held without a cost is kept
+        if at_cost && self.0[at].units == B::Number::zero() {
+            self.0.remove(at);
         }
         Ok(())
     }

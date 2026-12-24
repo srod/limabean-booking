@@ -322,17 +322,19 @@ fn check_inventory_as_expected<'a, 'p, T>(
         ..
     } = book_with_residuals(date, &postings, tolerance, |_| None, |_| method).unwrap();
 
-    // since we can't build an expected inventory with an empty account, we remove all such from the result before comparison
-    let actual_inventory = Into::<Inventory<_>>::into(
-        actual_inventory
-            .into_iter()
-            .filter_map(|(account, positions)| {
-                (!positions.is_empty()).then_some((account, positions))
-            })
-            .collect::<HashMap<_, _>>(),
-    );
+    // an account with nothing left is the same as one never held: remove all such before comparison
+    let held = |inventory: Inventory<_>| {
+        Into::<Inventory<_>>::into(
+            inventory
+                .into_iter()
+                .filter_map(|(account, positions)| {
+                    (!positions.is_empty()).then_some((account, positions))
+                })
+                .collect::<HashMap<_, _>>(),
+        )
+    };
 
-    assert_eq!(&actual_inventory, &expected_inventory);
+    assert_eq!(&held(actual_inventory), &held(expected_inventory));
 }
 
 fn check_postings_as_expected<'a, 'p>(

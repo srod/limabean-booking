@@ -2449,6 +2449,34 @@ fn test_find_reductions__the_lots_refuse() {
     );
 }
 
+// A lot bought and sold out again is gone, as is a lot at a cost of no units.
+#[test]
+fn test_augment__lots_which_cancel_are_dropped() {
+    for method in [Booking::Strict, Booking::Fifo, Booking::None] {
+        booking_test_ok(
+            r#"
+2016-05-02 * #apply
+  Assets:Account         0 HOOL {1.00 USD}
+
+2016-01-01 * #ex
+"#,
+            method,
+        );
+    }
+    for method in [Booking::Strict, Booking::Fifo] {
+        booking_test_ok(
+            r#"
+2016-05-02 * #apply
+  Assets:Account         5 HOOL {1.00 USD}
+  Assets:Account        -5 HOOL {1.00 USD}
+
+2016-01-01 * #ex
+"#,
+            method,
+        );
+    }
+}
+
 #[test]
 fn test_reduce__close_to_everything__strict_is_ambiguous() {
     for (first, second) in [("1.01", "1.02"), ("1.0", "1.01")] {
