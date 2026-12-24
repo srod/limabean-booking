@@ -89,7 +89,12 @@ where
 
         let bucket = annotated.bucket();
 
-        if posting.units().is_none() && posting.currency().is_none() {
+        // one with a cost or price, `{}` too, is no auto posting: it lacks numbers
+        if posting.units().is_none()
+            && posting.currency().is_none()
+            && posting.cost().is_none()
+            && posting.price().is_none()
+        {
             if auto_postings.contains_key(&bucket) {
                 second_auto.get_or_insert(idx);
             } else {

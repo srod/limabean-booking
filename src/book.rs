@@ -81,6 +81,9 @@ where
     /// For each posting, in order, whether it reduced lots held; one which didn't adds what it
     /// holds.
     pub reducing: Vec<bool>,
+    /// The currency of each group, in the order the groups were booked. A group may have left
+    /// no posting with units.
+    pub currencies: Vec<B::Currency>,
 }
 
 /// As [book], but a transaction which doesn't balance is booked all the same, for a caller which
@@ -108,7 +111,9 @@ where
     // let mut updated_inventory = Inventory::default();
     // let mut residuals = Residuals::<B::Currency, B::Number>::default();
 
+    let mut currencies = Vec::new();
     for (cur, annotated_postings) in currency_groups {
+        currencies.push(cur.clone());
         book_currency_group(
             date,
             cur,
@@ -139,6 +144,7 @@ where
         },
         residuals,
         reducing,
+        currencies,
     })
 }
 

@@ -33,7 +33,6 @@ impl Display for BookingError {
 #[derive(PartialEq, Eq, Clone, Debug)]
 pub enum TransactionBookingError {
     UnsupportedBookingMethod(Booking, String),
-    TooManyMissingNumbers,
     Unbalanced(String),
     CannotDetermineCurrencyForBalancing,
     AutoPostMultipleBuckets(Vec<String>),
@@ -48,7 +47,6 @@ impl Display for TransactionBookingError {
             UnsupportedBookingMethod(booking, account) => {
                 write!(f, "unsupported booking method {booking} for {account}")
             }
-            TooManyMissingNumbers => f.write_str("too many missing numbers for interpolation"),
             Unbalanced(residual) => write!(f, "unbalanced transaction with residual {residual}"),
             CannotDetermineCurrencyForBalancing => {
                 f.write_str("can't determine currency for balancing transaction")
