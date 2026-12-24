@@ -35,7 +35,26 @@ where
         .iter()
         .map(|c| c.weight(tolerance))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut residual = tolerance_residual(tolerance, weights.iter().filter_map(|w| *w), currency)?;
+    // What the sum is taken over: a posting which reduces several lots counts once for each, as
+    // it is listed, since a number of limited precision does not add up to the same otherwise.
+    let mut terms = Vec::with_capacity(costeds.len());
+    for (costed, weight) in costeds.iter().zip(&weights) {
+        match costed {
+            BookedOrUnbookedPosting::Booked(Interpolated {
+                cost: Some(costs), ..
+            }) => {
+                for adj in &costs.adjustments {
+                    terms.push(
+                        tolerance
+                            .weight(adj.units, adj.per_unit)
+                            .ok_or(TransactionBookingError::Overflow)?,
+                    );
+                }
+            }
+            _ => terms.extend(*weight),
+        }
+    }
+    let mut residual = tolerance_residual(tolerance, terms.iter().copied(), currency)?;
 
     let unknown = weights
         .iter()
@@ -63,7 +82,7 @@ where
         // What a posting with a cost or price leaves out is worked out from the sum as it is,
         // also one too small to count against the balance.
         let weight = if costeds[i_unknown].is_converted() {
-            sum_weights(&weights)?
+            sum_weights(&terms)?
         } else {
             residual.unwrap_or_default()
         };
@@ -92,9 +111,9 @@ where
 /// The sum of the weights known, one at a time in the order written. The first is taken as it
 /// is, and a sum which reaches zero forgets its terms, so their places are not those of what
 /// is worked out from it.
-fn sum_weights<N: Number>(weights: &[Option<N>]) -> Result<N, TransactionBookingError> {
+fn sum_weights<N: Number>(weights: &[N]) -> Result<N, TransactionBookingError> {
     let mut sum: Option<N> = None;
-    for &weight in weights.iter().flatten() {
+    for &weight in weights {
         let next = match sum {
             Some(sum) => sum
                 .checked_add(weight)
