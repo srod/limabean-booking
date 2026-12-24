@@ -60,14 +60,11 @@ where
     }
 
     if let [i_unknown] = unknown[..] {
-        // A cost or price is worked out from the sum as it is, also one too small to count
-        // against the balance.
-        let weight = if costeds[i_unknown].lacks_cost_or_price() {
-            weights
-                .iter()
-                .flatten()
-                .try_fold(B::Number::zero(), |sum, w| tolerance.add(sum, *w))
-                .ok_or(TransactionBookingError::Overflow)?
+        // What a posting with a cost or price leaves out is worked out from the sum as it is,
+        // also one too small to count against the balance.
+        let unknown = &costeds[i_unknown];
+        let weight = if unknown.is_converted() {
+            sum_weights(&weights, unknown.lacks_cost())?
         } else {
             residual.unwrap_or_default()
         };
@@ -91,6 +88,26 @@ where
         booked_and_unbooked_postings,
         residual,
     })
+}
+
+/// The sum of the weights known, one at a time in the order written. The first is taken as it
+/// is. Where `restarts_at_zero`, a sum which reaches zero forgets its terms, so their places
+/// are not those of what is worked out from it.
+fn sum_weights<N: Number>(
+    weights: &[Option<N>],
+    restarts_at_zero: bool,
+) -> Result<N, TransactionBookingError> {
+    let mut sum: Option<N> = None;
+    for &weight in weights.iter().flatten() {
+        let next = match sum {
+            Some(sum) => sum
+                .checked_add(weight)
+                .ok_or(TransactionBookingError::Overflow)?,
+            None => weight,
+        };
+        sum = (!restarts_at_zero || next != N::zero()).then_some(next);
+    }
+    Ok(sum.unwrap_or_default())
 }
 
 pub(crate) fn interpolate_from_annotated<'a, 'p, B, P, T>(
@@ -323,9 +340,21 @@ where
         posting
     );
     if let Some(cost_spec) = posting.cost() {
-        units_from_cost_spec(posting.units(), weight, cost_spec, tolerance)
+        units_from_cost_spec(
+            posting.units(),
+            weight,
+            cost_spec,
+            annotated_currency,
+            tolerance,
+        )
     } else if let Some(price_spec) = posting.price() {
-        units_from_price_spec(posting.units(), weight, price_spec, tolerance)
+        units_from_price_spec(
+            posting.units(),
+            weight,
+            price_spec,
+            annotated_currency,
+            tolerance,
+        )
     } else {
         Ok(posting.units().map(|units| UnitsAndConversion {
             units,
@@ -338,6 +367,7 @@ fn units_from_cost_spec<B, CS, T>(
     posting_units: Option<B::Number>,
     weight: B::Number,
     cost_spec: &CS,
+    currency: Option<&B::Currency>,
     tolerance: &T,
 ) -> Result<Option<UnitsAndConversion<B::Number>>, TransactionBookingError>
 where
@@ -361,26 +391,15 @@ where
             }))
         }
         (None, Some(per_unit), total) => {
-            if let Some(units) = weight.checked_div(per_unit) {
-                let units = units.rescaled(weight.scale());
-                let total = total_or_product(total, units, per_unit)?;
-                Ok(Some(UnitsAndConversion {
-                    units,
-                    conversion: Some(Conversion { per_unit, total }),
-                }))
-            } else {
-                Ok(None)
-            }
+            units_left_out::<B, T>(weight, per_unit, total, currency, tolerance)
         }
-        (Some(units), None, Some(cost_total)) => {
-            infer_per_unit::<B, T>(cost_total, units, tolerance)
-        }
+        (Some(units), None, Some(cost_total)) => infer_per_unit::<B>(cost_total, units),
         // nothing to divide by
         (Some(units), None, None) if units.sign().is_none() => Ok(Some(UnitsAndConversion {
             units,
             conversion: None,
         })),
-        (Some(units), None, None) => infer_per_unit::<B, T>(weight, units, tolerance),
+        (Some(units), None, None) => infer_per_unit::<B>(weight, units),
         (None, None, _) => Ok(None),
     }
 }
@@ -403,6 +422,7 @@ fn units_from_price_spec<B, PS, T>(
     posting_units: Option<B::Number>,
     weight: B::Number,
     price_spec: &PS,
+    currency: Option<&B::Currency>,
     tolerance: &T,
 ) -> Result<Option<UnitsAndConversion<B::Number>>, TransactionBookingError>
 where
@@ -419,35 +439,43 @@ where
             }))
         }
         (None, Some(per_unit), total) => {
-            if let Some(units) = weight.checked_div(per_unit) {
-                let units = units.rescaled(weight.scale());
-                let total = total_or_product(total, units, per_unit)?;
-                Ok(Some(UnitsAndConversion {
-                    units,
-                    conversion: Some(Conversion { per_unit, total }),
-                }))
-            } else {
-                Ok(None)
-            }
+            units_left_out::<B, T>(weight, per_unit, total, currency, tolerance)
         }
-        (Some(units), None, Some(price_total)) => {
-            infer_per_unit::<B, T>(price_total, units, tolerance)
-        }
-        (Some(units), None, None) => infer_per_unit::<B, T>(weight, units, tolerance),
+        (Some(units), None, Some(price_total)) => infer_per_unit::<B>(price_total, units),
+        (Some(units), None, None) => infer_per_unit::<B>(weight, units),
         (None, None, _) => Ok(None),
     }
 }
 
-fn infer_per_unit<B, T>(
-    total: B::Number,
-    units: B::Number,
+fn units_left_out<B, T>(
+    weight: B::Number,
+    per_unit: B::Number,
+    total: Option<B::Number>,
+    currency: Option<&B::Currency>,
     tolerance: &T,
 ) -> Result<Option<UnitsAndConversion<B::Number>>, TransactionBookingError>
 where
     B: BookingTypes,
     T: Tolerance<Types = B>,
 {
-    let per_unit = tolerance.per_unit(total, units);
+    let Some(units) = tolerance.units_left_out(weight, per_unit, currency) else {
+        return Ok(None);
+    };
+    let total = total_or_product(total, units, per_unit)?;
+    Ok(Some(UnitsAndConversion {
+        units,
+        conversion: Some(Conversion { per_unit, total }),
+    }))
+}
+
+fn infer_per_unit<B>(
+    total: B::Number,
+    units: B::Number,
+) -> Result<Option<UnitsAndConversion<B::Number>>, TransactionBookingError>
+where
+    B: BookingTypes,
+{
+    let per_unit = total.checked_div(units);
     // TODO scale according to tolerance
     Ok(Some(UnitsAndConversion {
         units,

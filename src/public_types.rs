@@ -452,24 +452,18 @@ pub trait Tolerance: Clone + Debug {
         })
     }
 
-    /// The sum of the weights a cost or price is worked out from, one at a time in the order
-    /// written.
-    fn add(
+    /// The units left out of a posting in `currency`, when that is known, which weigh `weight`
+    /// at a cost or price of `per_unit` each. `None` when they cannot be told.
+    fn units_left_out(
         &self,
-        sum: ToleranceNumber<Self>,
         weight: ToleranceNumber<Self>,
+        per_unit: ToleranceNumber<Self>,
+        _currency: Option<&ToleranceCurrency<Self>>,
     ) -> Option<ToleranceNumber<Self>> {
-        sum.checked_add(weight)
-    }
-
-    /// The cost or price of each of `units` which weigh `total` together, when one is worked
-    /// out. Its rounding is what the lot holds.
-    fn per_unit(
-        &self,
-        total: ToleranceNumber<Self>,
-        units: ToleranceNumber<Self>,
-    ) -> Option<ToleranceNumber<Self>> {
-        total.checked_div(units)
+        // to the places of the weight
+        weight
+            .checked_div(per_unit)
+            .map(|units| units.rescaled(weight.scale()))
     }
 }
 

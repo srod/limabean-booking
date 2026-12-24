@@ -133,13 +133,23 @@ where
         }
     }
 
-    /// Whether what a posting yet to be booked leaves out is its cost or price: it has its units.
-    pub(crate) fn lacks_cost_or_price(&self) -> bool {
+    /// Whether a posting yet to be booked has a cost or price.
+    pub(crate) fn is_converted(&self) -> bool {
+        match self {
+            BookedOrUnbookedPosting::Booked(_) => false,
+            BookedOrUnbookedPosting::Unbooked(unbooked) => {
+                unbooked.posting.cost().is_some() || unbooked.posting.price().is_some()
+            }
+        }
+    }
+
+    /// Whether what a posting yet to be booked leaves out is its cost: it has its units.
+    pub(crate) fn lacks_cost(&self) -> bool {
         match self {
             BookedOrUnbookedPosting::Booked(_) => false,
             BookedOrUnbookedPosting::Unbooked(unbooked) => {
                 let p = unbooked.posting;
-                p.units().is_some() && (p.cost().is_some() || p.price().is_some())
+                p.units().is_some() && p.cost().is_some()
             }
         }
     }
