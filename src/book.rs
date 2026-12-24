@@ -178,7 +178,6 @@ where
     } = book_reductions(
         &cur,
         annotated_postings,
-        tolerance,
         &accumulator.updated_inventory,
         inventory,
         method,

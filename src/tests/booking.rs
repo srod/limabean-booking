@@ -2362,3 +2362,46 @@ fn test_reduce__unnamed_cost_currency__nothing_to_balance_in() {
         BookingError::Posting(0, PostingBookingError::MultipleCostCurrenciesMatch),
     );
 }
+
+// Selling everything means exactly everything, however many places the units are written with.
+#[test]
+fn test_reduce__close_to_everything__fifo_sells_only_what_is_asked() {
+    booking_test_ok(
+        r#"
+2016-01-01 * #ante
+  Assets:Account        1.01 HOOL {1.00 USD}
+  Assets:Account        1.02 HOOL {2.00 USD}
+
+2016-05-02 * #apply
+  Assets:Account        -2.0 HOOL {}
+
+2016-05-02 * #booked
+  Assets:Account       -1.01 HOOL {1.00 USD, 2016-01-01}
+  Assets:Account       -0.99 HOOL {2.00 USD, 2016-01-01}
+
+2016-01-01 * #ex
+  Assets:Account        0.03 HOOL {2.00 USD, 2016-01-01}
+"#,
+        Booking::Fifo,
+    );
+}
+
+#[test]
+fn test_reduce__close_to_everything__strict_is_ambiguous() {
+    for (first, second) in [("1.01", "1.02"), ("1.0", "1.01")] {
+        booking_test_err(
+            &format!(
+                r#"
+2016-01-01 * #ante
+  Assets:Account        {first} HOOL {{1.00 USD}}
+  Assets:Account        {second} HOOL {{2.00 USD}}
+
+2016-05-02 * #apply
+  Assets:Account        -2.0 HOOL {{}}
+"#
+            ),
+            Booking::Strict,
+            BookingError::Posting(0, PostingBookingError::AmbiguousMatches),
+        );
+    }
+}

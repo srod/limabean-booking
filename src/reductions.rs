@@ -1,12 +1,12 @@
 use hashbrown::{HashMap, HashSet};
-use std::{cmp::Reverse, fmt::Debug, iter::once};
+use std::{cmp::Reverse, fmt::Debug};
 
-use crate::{BookingTypes, tolerance_residual};
+use crate::BookingTypes;
 
 use super::{
     AnnotatedPosting, BookedOrUnbookedPosting, Booking, BookingError, Cost, CostSpec, Interpolated,
     Inventory, Number, Position, Positions, PostingBookingError, PostingCost, PostingCosts,
-    PostingSpec, Tolerance, TransactionBookingError,
+    PostingSpec, TransactionBookingError,
 };
 
 #[derive(Debug)]
@@ -26,10 +26,9 @@ where
 /// what is left of both, among those whose cost is in `cost_currency`, the group's own: no other
 /// group touches those. Whether a posting reduces at all is judged on what was held before and
 /// this group's own reductions, whatever other groups have bought or sold.
-pub(crate) fn book_reductions<'a, 'c, 'p, B, P, T, I, M>(
+pub(crate) fn book_reductions<'a, 'c, 'p, B, P, I, M>(
     cost_currency: &B::Currency,
     annotateds: Vec<AnnotatedPosting<'p, P, B::Currency>>,
-    tolerance: &T,
     changed_by_earlier_groups: &'c Inventory<B>,
     inventory: I,
     method: M,
@@ -37,7 +36,6 @@ pub(crate) fn book_reductions<'a, 'c, 'p, B, P, T, I, M>(
 where
     B: BookingTypes + 'a + 'c,
     P: PostingSpec<Types = B> + Debug,
-    T: Tolerance<Types = B>,
     I: Fn(B::Account) -> Option<&'a Positions<B>> + Copy,
     M: Fn(B::Account) -> Booking + Copy,
 {
@@ -58,7 +56,6 @@ where
         } = reduce(
             annotated,
             cost_currency,
-            tolerance,
             method(account.clone()),
             before,
             left,
@@ -85,10 +82,9 @@ where
     updated_positions: Option<Positions<B>>,
 }
 
-fn reduce<'a, 'p, B, P, T>(
+fn reduce<'a, 'p, B, P>(
     annotated: AnnotatedPosting<'p, P, B::Currency>,
     cost_currency: &B::Currency,
-    tolerance: &T,
     method: Booking,
     before: Option<&Positions<B>>,
     previous_positions: Option<&Positions<B>>,
@@ -96,7 +92,6 @@ fn reduce<'a, 'p, B, P, T>(
 where
     B: BookingTypes + 'a,
     P: PostingSpec<Types = B> + Debug,
-    T: Tolerance<Types = B>,
 {
     use BookedOrUnbookedPosting::*;
 
@@ -172,13 +167,7 @@ where
                 reducing_posting,
                 updated_positions: Some(updated_positions),
             })
-        } else if is_sell_all_at_cost(
-            posting_units,
-            posting_currency,
-            positions,
-            &matched,
-            tolerance,
-        )? {
+        } else if is_sell_all_at_cost(posting_units, positions, &matched)? {
             let (reducing_posting, updated_positions) = reduce_all_sold_at_cost(
                 posting_units,
                 posting_currency,
@@ -319,27 +308,20 @@ where
 }
 
 // is this "sell everything that matches"?
-// that is, matched positions together with this one sum to zero-ish updated_inventory
-fn is_sell_all_at_cost<B, T>(
+// that is, matched positions together with this one sum to exactly zero: no tolerance applies
+fn is_sell_all_at_cost<B>(
     posting_units: B::Number,
-    posting_currency: &B::Currency,
     positions: &Positions<B>,
     matched: &[usize],
-    tolerance: &T,
 ) -> Result<bool, TransactionBookingError>
 where
     B: BookingTypes,
-    T: Tolerance<Types = B>,
 {
-    let tol = tolerance_residual(
-        tolerance,
-        matched
-            .iter()
-            .map(|i| positions[*i].units)
-            .chain(once(posting_units)),
-        posting_currency,
-    )?;
-    Ok(tol.is_none())
+    let left = matched.iter().try_fold(posting_units, |sum, i| {
+        sum.checked_add(positions[*i].units)
+            .ok_or(TransactionBookingError::Overflow)
+    })?;
+    Ok(left == B::Number::zero())
 }
 
 fn reduce_multiple_positions<'a, 'p, B, P>(
