@@ -66,7 +66,7 @@ where
             weights
                 .iter()
                 .flatten()
-                .try_fold(B::Number::zero(), |sum, w| sum.checked_add(*w))
+                .try_fold(B::Number::zero(), |sum, w| tolerance.add(sum, *w))
                 .ok_or(TransactionBookingError::Overflow)?
         } else {
             residual.unwrap_or_default()

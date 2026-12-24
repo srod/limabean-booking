@@ -29,6 +29,12 @@ pub trait PostingSpec: Clone + Debug {
     fn currency(&self) -> Option<PostingSpecCurrency<Self>>;
     fn cost(&self) -> Option<&Self::CostSpec>;
     fn price(&self) -> Option<&Self::PriceSpec>;
+
+    /// Whether a caller added this posting for one currency of an auto posting. It takes no part
+    /// in the order the currency groups are booked in.
+    fn stands_in_for_auto(&self) -> bool {
+        false
+    }
 }
 
 pub type PostingSpecAccount<T> = <<T as PostingSpec>::Types as BookingTypes>::Account;
@@ -444,6 +450,16 @@ pub trait Tolerance: Clone + Debug {
             };
             weight.rescaled(scale)
         })
+    }
+
+    /// The sum of the weights a cost or price is worked out from, one at a time in the order
+    /// written.
+    fn add(
+        &self,
+        sum: ToleranceNumber<Self>,
+        weight: ToleranceNumber<Self>,
+    ) -> Option<ToleranceNumber<Self>> {
+        sum.checked_add(weight)
     }
 
     /// The cost or price of each of `units` which weigh `total` together, when one is worked

@@ -56,7 +56,13 @@ where
 
     // the groups are booked in the order of the first posting which names the currency of each,
     // or of the first one told it from the lots where none does: those were added last
-    currency_groups.sort_groups_by_key(|postings| postings.first().map(|first| first.idx));
+    currency_groups.sort_groups_by_key(|postings| {
+        postings
+            .iter()
+            .find(|annotated| !annotated.posting.stands_in_for_auto())
+            .or(postings.first())
+            .map(|first| first.idx)
+    });
 
     categorize_auto_postings(auto_postings, &mut currency_groups)?;
 
