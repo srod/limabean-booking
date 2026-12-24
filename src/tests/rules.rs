@@ -252,6 +252,31 @@ fn without_units_or_currency_the_account_must_hold_exactly_one_commodity() {
 }
 
 #[test]
+fn units_and_the_number_of_a_cost_both_left_out_are_two_numbers_missing() {
+    let source = "\n2026-01-04 *\n  Assets:X  BBB {EUR}\n  Assets:C  5 EUR\n";
+    assert_eq!(
+        booked(source, &[]),
+        Err(BookingError::Posting(
+            0,
+            PostingBookingError::TooManyMissingNumbers
+        ))
+    );
+}
+
+// Seen at the limit of Decimal: added to 1e28 one at a time, 0.3 and 0.4 are each rounded away,
+// while their 0.7 is rounded up.
+#[test]
+fn the_weights_of_the_lots_reduced_are_summed_one_at_a_time() {
+    let held = "\n2026-01-02 *\n  Assets:S  1.0 AAA {0.3 USD}\n  Assets:S  1.0 AAA {0.4 USD}\n  Assets:C  -0.7 USD\n";
+    let sale = "\n2026-01-04 *\n  Assets:C  -10000000000000000000000000000 USD\n  Assets:S  -2.0 AAA {}\n  Assets:X  1 BBB {USD}\n";
+    let seen = booked(&format!("{held}{sale}"), &[]).unwrap();
+    assert_eq!(
+        seen.costs.last(),
+        Some(&dec!(10000000000000000000000000000))
+    );
+}
+
+#[test]
 fn units_left_out_with_nothing_left_for_them_add_nothing() {
     let paid = "  Assets:C  -100 EUR\n  Assets:C  100 EUR\n";
     for posting in ["Assets:X  BBB {3 EUR}", "Assets:X  BBB @ 3 EUR"] {
