@@ -13,6 +13,12 @@ where
     B: BookingTypes,
     P: PostingSpec<Types = B>;
 
+// Auto postings by the currency group they name, if any.
+pub(crate) type AutoPostings<'p, B, P> = HashMap<
+    Option<<B as BookingTypes>::Currency>,
+    AnnotatedPosting<'p, P, <B as BookingTypes>::Currency>,
+>;
+
 // See OG Beancount function of the same name
 pub(crate) fn categorize_by_currency<'a, 'p, B, P, I>(
     postings: &'_ [&'p P],
@@ -23,9 +29,32 @@ where
     P: PostingSpec<Types = B> + Debug,
     I: Fn(B::Account) -> Option<&'a Positions<B>> + Copy,
 {
+    let (CategorizedByCurrency(mut currency_groups), auto_postings) =
+        categorize_written_by_currency(postings, inventory)?;
+
+    categorize_auto_postings(auto_postings, &mut currency_groups)?;
+
+    // inferred postings were added last, but a posting sees what those written before it did
+    currency_groups.sort_each_group_by_key(|annotated| annotated.idx);
+
+    Ok(CategorizedByCurrency(currency_groups))
+}
+
+type Written<'p, B, P> = (CategorizedByCurrency<'p, B, P>, AutoPostings<'p, B, P>);
+
+// The currency groups of every posting but the auto postings, which are returned apart, to be
+// given theirs from what the others are in.
+pub(crate) fn categorize_written_by_currency<'a, 'p, B, P, I>(
+    postings: &'_ [&'p P],
+    inventory: I,
+) -> Result<Written<'p, B, P>, BookingError>
+where
+    B: BookingTypes + 'a,
+    P: PostingSpec<Types = B> + Debug,
+    I: Fn(B::Account) -> Option<&'a Positions<B>> + Copy,
+{
     let mut currency_groups = OrderedMapOfVec::default();
-    let mut auto_postings =
-        HashMap::<Option<B::Currency>, AnnotatedPosting<P, B::Currency>>::default();
+    let mut auto_postings = AutoPostings::<B, P>::default();
     let mut unknown = Vec::default();
 
     categorize_with_auto_postings_and_unknowns(
@@ -47,12 +76,7 @@ where
     // infer all other unknown postings from account inference
     infer_unknowns_from_account_inference(unknown, inventory, &mut currency_groups)?;
 
-    categorize_auto_postings(auto_postings, &mut currency_groups)?;
-
-    // inferred postings were added last, but a posting sees what those written before it did
-    currency_groups.sort_each_group_by_key(|annotated| annotated.idx);
-
-    Ok(CategorizedByCurrency(currency_groups))
+    Ok((CategorizedByCurrency(currency_groups), auto_postings))
 }
 
 pub(crate) fn categorize_with_auto_postings_and_unknowns<'p, B, P>(

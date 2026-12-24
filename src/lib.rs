@@ -1,10 +1,15 @@
 #![doc = include_str!("../README.md")]
 
 mod book;
-pub use book::{BookingsAndResiduals, Residuals, book, book_with_residuals, is_supported_method};
+pub use book::{
+    BookingsAndResiduals, Residuals, book, book_with_residuals, find_reductions,
+    is_supported_method,
+};
 
 mod categorize;
-pub(crate) use categorize::{CategorizedByCurrency, categorize_by_currency};
+pub(crate) use categorize::{
+    CategorizedByCurrency, categorize_by_currency, categorize_written_by_currency,
+};
 
 mod errors;
 pub use errors::{BookingError, PostingBookingError, TransactionBookingError};

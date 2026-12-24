@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 use super::{
     Booking, BookingError, PostingBookingError, TransactionBookingError, booked_lots,
-    booking_test_err, booking_test_ok,
+    booking_test_err, booking_test_ok, reducing,
 };
 
 // These tests were lifted from:
@@ -2383,6 +2383,69 @@ fn test_reduce__close_to_everything__fifo_sells_only_what_is_asked() {
   Assets:Account        0.03 HOOL {2.00 USD, 2016-01-01}
 "#,
         Booking::Fifo,
+    );
+}
+
+// Which postings reduce is told by matching, not by adding up units: an account can hold lots
+// of both signs, and each posting then reduces the ones opposite to it.
+#[test]
+fn test_find_reductions__lots_of_both_signs() {
+    let source = r#"
+2016-01-01 * #ante
+  Assets:Account        10 HOOL {2.00 USD}
+  Assets:Account        -1 HOOL {3.00 USD, "s"}
+
+2016-05-02 * #apply
+  Assets:Account         2 HOOL {2.00 USD}
+  Assets:Account         1 HOOL {"s"}
+  Assets:Cash           -7 USD
+"#;
+    let (found, booked) = reducing(source, Booking::Strict);
+    // the first is matched with the long lot it names, and the second still finds the short one
+    assert_eq!(found, Ok(vec![true, true, false]));
+    assert_eq!(booked, found);
+}
+
+#[test]
+fn test_find_reductions__what_only_balancing_gives_is_left_out() {
+    let source = r#"
+2016-01-01 * #ante
+  Assets:Account         5 HOOL {2.00 USD}
+
+2016-05-02 * #apply
+  Assets:Account        -5 HOOL {}
+  Assets:Other           1 HOOL {USD}
+  Assets:Account        -2 HOOL {}
+  Assets:Cash
+"#;
+    let (found, booked) = reducing(source, Booking::Fifo);
+    assert_eq!(found, Ok(vec![true, false, false, false]));
+    assert_eq!(
+        booked,
+        Err(BookingError::Transaction(
+            TransactionBookingError::TooManyMissingNumbers
+        ))
+    );
+}
+
+#[test]
+fn test_find_reductions__the_lots_refuse() {
+    let source = r#"
+2016-01-01 * #ante
+  Assets:Account         5 HOOL {2.00 USD}
+
+2016-05-02 * #apply
+  Assets:Other           1 HOOL {USD}
+  Assets:Account        -9 HOOL {}
+  Assets:Cash
+"#;
+    let (found, _) = reducing(source, Booking::Fifo);
+    assert_eq!(
+        found,
+        Err(BookingError::Posting(
+            1,
+            PostingBookingError::NotEnoughLotsToReduce
+        ))
     );
 }
 

@@ -2,9 +2,10 @@ use hashbrown::HashMap;
 use std::{fmt::Debug, iter::repeat_n};
 
 use super::{
-    AnnotatedPosting, Booking, BookingError, BookingTypes, Bookings, CategorizedByCurrency,
-    Interpolated, Interpolation, Inventory, Positions, PostingSpec, Reductions, Tolerance,
-    TransactionBookingError, book_reductions, categorize_by_currency, interpolate_from_costed,
+    AnnotatedPosting, BookedOrUnbookedPosting, Booking, BookingError, BookingTypes, Bookings,
+    CategorizedByCurrency, Interpolated, Interpolation, Inventory, Positions, PostingSpec,
+    Reductions, Tolerance, TransactionBookingError, book_reductions, categorize_by_currency,
+    categorize_written_by_currency, interpolate_from_costed,
 };
 
 /// Whether the given booking method is supported by this crate.
@@ -46,6 +47,7 @@ where
     let BookingsAndResiduals {
         bookings,
         residuals,
+        ..
     } = book_with_residuals(date, postings, tolerance, inventory, method)?;
     if !residuals.is_empty() {
         let mut currencies = residuals.keys().collect::<Vec<_>>();
@@ -77,6 +79,54 @@ where
     pub bookings: Bookings<'p, B, P>,
     /// Empty when the transaction balances.
     pub residuals: Residuals<B::Currency, B::Number>,
+    /// For each posting, in order, whether it reduced lots held; one which didn't adds what it
+    /// holds.
+    pub reducing: Vec<bool>,
+}
+
+/// Which of the postings reduce lots held, judged as [book] judges it, or why the lots don't
+/// allow the reductions. Nothing beyond the reductions is worked out, so a posting may leave out
+/// what only balancing gives, such as the cost of a new lot.
+pub fn find_reductions<'a, 'p, 'i, B, P, I, M>(
+    postings: &[&'p P],
+    inventory: I,
+    method: M,
+) -> Result<Vec<bool>, BookingError>
+where
+    B: BookingTypes + 'a,
+    P: PostingSpec<Types = B> + Debug,
+    I: Fn(B::Account) -> Option<&'i Positions<B>> + Copy,
+    M: Fn(B::Account) -> Booking + Copy,
+    'a: 'i,
+    'p: 'i,
+{
+    // an auto posting has no units, so reduces nothing
+    let (CategorizedByCurrency(currency_groups), _) =
+        categorize_written_by_currency(postings, inventory)?;
+
+    let mut reducing = vec![false; postings.len()];
+    let mut updated_inventory = Inventory::default();
+    for (cur, mut annotated_postings) in currency_groups {
+        annotated_postings.sort_by_key(|annotated| annotated.idx);
+        let Reductions {
+            updated_inventory: updated_inventory_for_cur,
+            postings: costed_postings,
+        } = book_reductions(
+            &cur,
+            annotated_postings,
+            &updated_inventory,
+            inventory,
+            method,
+        )?;
+        incorporate_inventory_updates::<B>(updated_inventory_for_cur, &mut updated_inventory);
+        for posting in costed_postings {
+            if let BookedOrUnbookedPosting::Booked(interpolated) = posting {
+                reducing[interpolated.idx] = true;
+            }
+        }
+    }
+
+    Ok(reducing)
 }
 
 /// As [book], but a transaction which doesn't balance is booked all the same, for a caller which
@@ -120,6 +170,7 @@ where
         interpolated_postings,
         updated_inventory,
         residuals,
+        reducing,
     } = booking_accumulator;
 
     let interpolated_postings = interpolated_postings
@@ -133,6 +184,7 @@ where
             updated_inventory,
         },
         residuals,
+        reducing,
     })
 }
 
@@ -144,6 +196,7 @@ where
     interpolated_postings: Vec<Option<Interpolated<'p, B, P>>>,
     updated_inventory: Inventory<B>,
     residuals: Residuals<B::Currency, B::Number>,
+    reducing: Vec<bool>,
 }
 
 impl<'p, B, P> BookingAccumulator<'p, B, P>
@@ -156,6 +209,7 @@ where
             interpolated_postings: repeat_n(None, n_postings).collect::<Vec<_>>(),
             updated_inventory: Inventory::default(),
             residuals: Residuals::<B::Currency, B::Number>::default(),
+            reducing: vec![false; n_postings],
         }
     }
 }
@@ -220,8 +274,9 @@ where
         &mut accumulator.updated_inventory,
     );
 
-    for (p, _) in booked_and_unbooked_postings.into_iter() {
+    for (p, booked) in booked_and_unbooked_postings.into_iter() {
         let idx = p.idx;
+        accumulator.reducing[idx] = booked;
         accumulator.interpolated_postings[idx] = Some(p);
     }
 
