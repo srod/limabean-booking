@@ -75,6 +75,9 @@ pub enum PostingBookingError {
     CannotInferUnits,
     CannotInferCurrency,
     CannotInferAnything,
+    /// The first posting of a currency group which lacks a number, where more is left out than
+    /// balancing gives.
+    TooManyMissingNumbers,
     CannotInferPricePerUnit,
     CannotInferPriceCurrency,
     CannotInferPrice,
@@ -97,6 +100,7 @@ impl Display for PostingBookingError {
             CannotInferUnits => f.write_str("cannot infer units"),
             CannotInferCurrency => f.write_str("cannot infer currency"),
             CannotInferAnything => f.write_str("cannot infer anything"),
+            TooManyMissingNumbers => f.write_str("too many missing numbers for interpolation"),
             CannotInferPricePerUnit => f.write_str("cannot infer price per-unit"),
             CannotInferPriceCurrency => f.write_str("cannot infer price currency"),
             CannotInferPrice => f.write_str("cannot infer price"),

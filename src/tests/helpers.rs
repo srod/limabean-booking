@@ -9,7 +9,7 @@ use tracing_subscriber::EnvFilter;
 use crate::{
     Booking, BookingError, Bookings, Cost, Interpolated, Inventory, LimaParserBookingTypes,
     LimaTolerance, Position, Positions, Tolerance, book::BookingsAndResiduals, book_with_residuals,
-    find_reductions, is_supported_method,
+    is_supported_method,
 };
 
 const ANTE_TAG: &str = "ante";
@@ -148,15 +148,8 @@ fn booking_test(source: &str, method: Booking, expected_err: Option<BookingError
     }
 }
 
-/// For the `#apply` transaction after the `#ante` one: which postings reduce, as the reductions
-/// alone tell it and as booking does.
-pub(crate) fn reducing(
-    source: &str,
-    method: Booking,
-) -> (
-    Result<Vec<bool>, BookingError>,
-    Result<Vec<bool>, BookingError>,
-) {
+/// Which postings of the `#apply` transaction after the `#ante` one booking says reduce.
+pub(crate) fn reducing(source: &str, method: Booking) -> Result<Vec<bool>, BookingError> {
     let sources = parser::BeancountSources::from(source);
     let parser = parser::BeancountParser::new(&sources);
     let parser::ParseSuccess {
@@ -179,11 +172,7 @@ pub(crate) fn reducing(
         .next()
         .expect("missing apply tag in test data");
     let lookup = |account| inventory.get(&account);
-    (
-        find_reductions(&apply, lookup, |_| method),
-        book_with_residuals(date, &apply, &tolerance, lookup, |_| method)
-            .map(|booked| booked.reducing),
-    )
+    book_with_residuals(date, &apply, &tolerance, lookup, |_| method).map(|booked| booked.reducing)
 }
 
 /// The lots the `#apply` transaction books after the `#ante` one, in the order it lists them,

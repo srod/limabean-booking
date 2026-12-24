@@ -2,7 +2,8 @@ use hashbrown::HashMap;
 use std::{fmt::Debug, hash::Hash};
 
 use super::{
-    BookingTypes, CostSpec, Interpolated, Number, PostingSpec, PriceSpec, TransactionBookingError,
+    BookingTypes, CostSpec, Interpolated, Number, PostingSpec, PriceSpec, Tolerance,
+    TransactionBookingError,
 };
 
 /// Values grouped by key, iterated in the order in which each key was first added.
@@ -114,10 +115,55 @@ where
     B: BookingTypes,
     P: PostingSpec<Types = B>,
 {
+    pub(crate) fn idx(&self) -> usize {
+        match self {
+            BookedOrUnbookedPosting::Booked(booked) => booked.idx,
+            BookedOrUnbookedPosting::Unbooked(unbooked) => unbooked.idx,
+        }
+    }
+
+    /// Whether a posting yet to be booked has a cost or price.
+    pub(crate) fn is_converted(&self) -> bool {
+        match self {
+            BookedOrUnbookedPosting::Booked(_) => false,
+            BookedOrUnbookedPosting::Unbooked(unbooked) => {
+                unbooked.posting.cost().is_some() || unbooked.posting.price().is_some()
+            }
+        }
+    }
+
+    /// Whether a posting yet to be booked leaves out both its units and the number of its cost
+    /// or price, so that no weight could give the two.
+    pub(crate) fn lacks_two_numbers(&self) -> bool {
+        let BookedOrUnbookedPosting::Unbooked(unbooked) = self else {
+            return false;
+        };
+        let p = unbooked.posting;
+        let no_number = if let Some(cost) = p.cost() {
+            cost.per_unit().is_none() && cost.total().is_none()
+        } else if let Some(price) = p.price() {
+            price.per_unit().is_none() && price.total().is_none()
+        } else {
+            false
+        };
+        p.units().is_none() && no_number
+    }
+
     // determine the weight of a posting
     // https://beancount.github.io/docs/beancount_language_syntax.html#balancing-rule-the-weight-of-postings
-    pub(crate) fn weight(&self) -> Result<Option<B::Number>, TransactionBookingError> {
+    pub(crate) fn weight<T>(
+        &self,
+        tolerance: &T,
+    ) -> Result<Option<B::Number>, TransactionBookingError>
+    where
+        T: Tolerance<Types = B>,
+    {
         use BookedOrUnbookedPosting::*;
+        let product = |units, per_unit| {
+            tolerance
+                .weight(units, per_unit)
+                .ok_or(TransactionBookingError::Overflow)
+        };
 
         Ok(match self {
             Booked(booked) => {
@@ -127,12 +173,7 @@ where
                             .adjustments
                             .iter()
                             .try_fold(B::Number::zero(), |sum, adj| {
-                                let weight = adj
-                                    .units
-                                    .checked_mul(adj.per_unit)
-                                    .ok_or(TransactionBookingError::Overflow)?
-                                    .rescaled(sane_scale(adj.units.scale(), adj.per_unit.scale()));
-                                sum.checked_add(weight)
+                                sum.checked_add(product(adj.units, adj.per_unit)?)
                                     .ok_or(TransactionBookingError::Overflow)
                             })?;
                     Some(weight)
@@ -147,11 +188,7 @@ where
                     match (cost_spec.total(), cost_spec.per_unit(), p.units()) {
                         (Some(cost_total), _, _) => Some(cost_total),
                         (None, Some(cost_per_unit), Some(units)) => {
-                            let weight = cost_per_unit
-                                .checked_mul(units)
-                                .ok_or(TransactionBookingError::Overflow)?
-                                .rescaled(sane_scale(units.scale(), cost_per_unit.scale()));
-                            Some(weight)
+                            Some(product(units, cost_per_unit)?)
                         }
                         _ => None,
                     }
@@ -159,11 +196,7 @@ where
                     match (price_spec.total(), price_spec.per_unit(), p.units()) {
                         (Some(price_total), _, _) => Some(price_total),
                         (None, Some(price_per_unit), Some(units)) => {
-                            let weight = price_per_unit
-                                .checked_mul(units)
-                                .ok_or(TransactionBookingError::Overflow)?
-                                .rescaled(sane_scale(units.scale(), price_per_unit.scale()));
-                            Some(weight)
+                            Some(product(units, price_per_unit)?)
                         }
                         _ => None,
                     }
@@ -172,13 +205,5 @@ where
                 }
             }
         })
-    }
-}
-
-fn sane_scale(units_scale: u32, cost_price_scale: u32) -> u32 {
-    if units_scale == 0 {
-        cost_price_scale
-    } else {
-        units_scale
     }
 }

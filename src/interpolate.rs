@@ -33,7 +33,7 @@ where
 {
     let mut weights = costeds
         .iter()
-        .map(|c| c.weight())
+        .map(|c| c.weight(tolerance))
         .collect::<Result<Vec<_>, _>>()?;
     let mut residual = tolerance_residual(tolerance, weights.iter().filter_map(|w| *w), currency)?;
 
@@ -41,16 +41,38 @@ where
         .iter()
         .enumerate()
         .filter(|w| w.1.is_none())
+        .map(|(i, _)| i)
         .collect::<Vec<_>>();
 
-    if unknown.len() == 1 {
-        let i_unknown = unknown[0].0;
-        weights[i_unknown] = Some(-residual.unwrap_or_default());
-        residual = None;
-    } else if unknown.len() > 1 {
-        return Err(BookingError::Transaction(
-            TransactionBookingError::TooManyMissingNumbers,
+    // blamed on the first posting written which lacks a number
+    let lacking = unknown
+        .iter()
+        .filter(|_| unknown.len() > 1)
+        .map(|&i| &costeds[i])
+        .chain(costeds.iter().filter(|c| c.lacks_two_numbers()))
+        .map(|c| c.idx())
+        .min();
+    if let Some(idx) = lacking {
+        return Err(BookingError::Posting(
+            idx,
+            PostingBookingError::TooManyMissingNumbers,
         ));
+    }
+
+    if let [i_unknown] = unknown[..] {
+        // A cost or price is worked out from the sum as it is, also one too small to count
+        // against the balance.
+        let weight = if costeds[i_unknown].is_converted() {
+            weights
+                .iter()
+                .flatten()
+                .try_fold(B::Number::zero(), |sum, w| sum.checked_add(*w))
+                .ok_or(TransactionBookingError::Overflow)?
+        } else {
+            residual.unwrap_or_default()
+        };
+        weights[i_unknown] = Some(-weight);
+        residual = None;
     }
 
     let booked_and_unbooked_postings = costeds
@@ -101,6 +123,31 @@ where
         annotated.posting.cost(),
         annotated.posting.price(),
     ) {
+        // no units at a cost to work out add nothing, whatever there is left to pay
+        (
+            Some(UnitsAndConversion {
+                units,
+                conversion: None,
+            }),
+            Some(currency),
+            Some(_),
+            _,
+        ) if units.sign().is_none() => Ok((
+            Interpolated {
+                posting: annotated.posting,
+                idx: annotated.idx,
+                units,
+                currency,
+                cost: Some(PostingCosts {
+                    cost_currency: annotated
+                        .cost_currency
+                        .unwrap_or_else(|| group_currency.clone()),
+                    adjustments: Vec::new(),
+                }),
+                price: None,
+            },
+            false,
+        )),
         (_, _, None, None) => {
             // simple case with no cost or price
             Ok((
@@ -175,10 +222,20 @@ where
             }
         }
 
-        (Some(UnitsAndConversion { units, conversion }), Some(currency), None, Some(_price)) => {
+        (Some(UnitsAndConversion { units, conversion }), Some(currency), None, Some(price)) => {
             // price without cost
-            match (conversion, annotated.price_currency) {
-                (Some(conversion), Some(price_currency)) => {
+            let written = price.per_unit().is_some() || price.total().is_some();
+            // a price which names no currency is in the currency it balances in
+            let price_currency = annotated
+                .price_currency
+                .or_else(|| (group_currency != &currency).then(|| group_currency.clone()));
+            match (conversion, price_currency) {
+                (Some(mut conversion), Some(price_currency)) => {
+                    // one worked out has no sign: a transaction it can't balance is left so
+                    if !written {
+                        conversion.per_unit = conversion.per_unit.abs();
+                        conversion.total = conversion.total.abs();
+                    }
                     if conversion.per_unit.sign() != Some(Sign::Negative) {
                         Ok((
                             Interpolated {
@@ -318,6 +375,11 @@ where
         (Some(units), None, Some(cost_total)) => {
             infer_per_unit::<B, T>(cost_total, units, tolerance)
         }
+        // nothing to divide by
+        (Some(units), None, None) if units.sign().is_none() => Ok(Some(UnitsAndConversion {
+            units,
+            conversion: None,
+        })),
         (Some(units), None, None) => infer_per_unit::<B, T>(weight, units, tolerance),
         (None, None, _) => Ok(None),
     }
@@ -379,13 +441,13 @@ where
 fn infer_per_unit<B, T>(
     total: B::Number,
     units: B::Number,
-    _tolerance: &T,
+    tolerance: &T,
 ) -> Result<Option<UnitsAndConversion<B::Number>>, TransactionBookingError>
 where
     B: BookingTypes,
     T: Tolerance<Types = B>,
 {
-    let per_unit = total.checked_div(units);
+    let per_unit = tolerance.per_unit(total, units);
     // TODO scale according to tolerance
     Ok(Some(UnitsAndConversion {
         units,

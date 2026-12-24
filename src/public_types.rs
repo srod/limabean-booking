@@ -428,6 +428,33 @@ pub trait Tolerance: Clone + Debug {
     ) -> Option<ToleranceNumber<Self>>;
 
     fn inferred_tolerance_multiplier(&self) -> Option<ToleranceNumber<Self>>;
+
+    /// The weight of `units` at a cost or price of `per_unit` each. A caller which needs the
+    /// exact product, or other rounding, says so here.
+    fn weight(
+        &self,
+        units: ToleranceNumber<Self>,
+        per_unit: ToleranceNumber<Self>,
+    ) -> Option<ToleranceNumber<Self>> {
+        units.checked_mul(per_unit).map(|weight| {
+            // to the places of the units, or of a cost or price when the units have none
+            let scale = match units.scale() {
+                0 => per_unit.scale(),
+                scale => scale,
+            };
+            weight.rescaled(scale)
+        })
+    }
+
+    /// The cost or price of each of `units` which weigh `total` together, when one is worked
+    /// out. Its rounding is what the lot holds.
+    fn per_unit(
+        &self,
+        total: ToleranceNumber<Self>,
+        units: ToleranceNumber<Self>,
+    ) -> Option<ToleranceNumber<Self>> {
+        total.checked_div(units)
+    }
 }
 
 pub type ToleranceNumber<T> = <<T as Tolerance>::Types as BookingTypes>::Number;

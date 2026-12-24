@@ -683,7 +683,7 @@ fn test_ambiguous__STRICT__mixed() {
 
 #[test]
 fn test_ambiguous__FIFO__no_match_against_any_lots() {
-    booking_test_err(
+    booking_test_ok(
         r#"
 2015-01-01 * #ante
   Assets:Account          5 HOOL {111.11 USD, 2015-10-02}
@@ -693,9 +693,6 @@ fn test_ambiguous__FIFO__no_match_against_any_lots() {
 2015-02-22 * #apply
   Assets:Account          0 HOOL {}
 
-2015-02-22 * #reduced
-  'S Assets:Account          0 HOOL {USD, 2015-02-22}
-
 2015-02-22 * #booked
 
 2015-01-01 * #ex
@@ -704,8 +701,6 @@ fn test_ambiguous__FIFO__no_match_against_any_lots() {
   Assets:Account          6 HOOL {122.22 USD, 2015-10-03}
 "#,
         Booking::Fifo,
-        // ANOMALY: error
-        BookingError::Posting(0, PostingBookingError::CannotInferAnything),
     );
 }
 
@@ -872,7 +867,7 @@ fn test_ambiguous__FIFO__test_matching_more_than_is_available() {
 
 #[test]
 fn test_ambiguous__LIFO__no_match_against_any_lots() {
-    booking_test_err(
+    booking_test_ok(
         r#"
 2015-01-01 * #ante
   Assets:Account          5 HOOL {111.11 USD, 2015-10-02}
@@ -882,9 +877,6 @@ fn test_ambiguous__LIFO__no_match_against_any_lots() {
 2015-02-22 * #apply
   Assets:Account          0 HOOL {}
 
-2015-02-22 * #reduced
-  'S Assets:Account          0 HOOL {USD, 2015-02-22}
-
 2015-02-22 * #booked
 
 2015-01-01 * #ex
@@ -893,8 +885,6 @@ fn test_ambiguous__LIFO__no_match_against_any_lots() {
   Assets:Account          6 HOOL {122.22 USD, 2015-10-03}
 "#,
         Booking::Lifo,
-        // ANOMALY: error
-        BookingError::Posting(0, PostingBookingError::CannotInferAnything),
     );
 }
 
@@ -2049,7 +2039,7 @@ fn test_order__groups_of_auto_postings() {
   Assets:Other               {2.00 EUR}
 "#,
             Booking::Strict,
-            BookingError::Posting(0, PostingBookingError::CannotInferAnything),
+            BookingError::Posting(0, PostingBookingError::TooManyMissingNumbers),
         );
         booking_test_err(
             r#"
@@ -2345,7 +2335,7 @@ fn test_reduce__unnamed_cost_currency__beside_a_purchase_in_another() {
     }
 }
 
-// Nothing says which currency the cost is in, so the group is the commodity's own.
+// Nothing says which currency the cost is in, and the lots don't either: no group to put it in.
 #[test]
 fn test_reduce__unnamed_cost_currency__nothing_to_balance_in() {
     booking_test_err(
@@ -2359,7 +2349,7 @@ fn test_reduce__unnamed_cost_currency__nothing_to_balance_in() {
   Assets:Cash
 "#,
         Booking::Strict,
-        BookingError::Posting(0, PostingBookingError::MultipleCostCurrenciesMatch),
+        BookingError::Posting(0, PostingBookingError::CannotInferAnything),
     );
 }
 
@@ -2389,7 +2379,7 @@ fn test_reduce__close_to_everything__fifo_sells_only_what_is_asked() {
 // Which postings reduce is told by matching, not by adding up units: an account can hold lots
 // of both signs, and each posting then reduces the ones opposite to it.
 #[test]
-fn test_find_reductions__lots_of_both_signs() {
+fn test_reducing__lots_of_both_signs() {
     let source = r#"
 2016-01-01 * #ante
   Assets:Account        10 HOOL {2.00 USD}
@@ -2400,14 +2390,16 @@ fn test_find_reductions__lots_of_both_signs() {
   Assets:Account         1 HOOL {"s"}
   Assets:Cash           -7 USD
 "#;
-    let (found, booked) = reducing(source, Booking::Strict);
     // the first is matched with the long lot it names, and the second still finds the short one
-    assert_eq!(found, Ok(vec![true, true, false]));
-    assert_eq!(booked, found);
+    assert_eq!(
+        reducing(source, Booking::Strict),
+        Ok(vec![true, true, false])
+    );
 }
 
+// The error is on the first posting written which lacks a number.
 #[test]
-fn test_find_reductions__what_only_balancing_gives_is_left_out() {
+fn test_interpolate__too_many_missing_numbers_is_on_the_first_posting_lacking_one() {
     let source = r#"
 2016-01-01 * #ante
   Assets:Account         5 HOOL {2.00 USD}
@@ -2418,18 +2410,17 @@ fn test_find_reductions__what_only_balancing_gives_is_left_out() {
   Assets:Account        -2 HOOL {}
   Assets:Cash
 "#;
-    let (found, booked) = reducing(source, Booking::Fifo);
-    assert_eq!(found, Ok(vec![true, false, false, false]));
     assert_eq!(
-        booked,
-        Err(BookingError::Transaction(
-            TransactionBookingError::TooManyMissingNumbers
+        reducing(source, Booking::Fifo),
+        Err(BookingError::Posting(
+            1,
+            PostingBookingError::TooManyMissingNumbers
         ))
     );
 }
 
 #[test]
-fn test_find_reductions__the_lots_refuse() {
+fn test_reducing__the_lots_refuse() {
     let source = r#"
 2016-01-01 * #ante
   Assets:Account         5 HOOL {2.00 USD}
@@ -2439,9 +2430,8 @@ fn test_find_reductions__the_lots_refuse() {
   Assets:Account        -9 HOOL {}
   Assets:Cash
 "#;
-    let (found, _) = reducing(source, Booking::Fifo);
     assert_eq!(
-        found,
+        reducing(source, Booking::Fifo),
         Err(BookingError::Posting(
             1,
             PostingBookingError::NotEnoughLotsToReduce
