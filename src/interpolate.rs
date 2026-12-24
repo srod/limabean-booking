@@ -62,7 +62,7 @@ where
     if let [i_unknown] = unknown[..] {
         // A cost or price is worked out from the sum as it is, also one too small to count
         // against the balance.
-        let weight = if costeds[i_unknown].is_converted() {
+        let weight = if costeds[i_unknown].lacks_cost_or_price() {
             weights
                 .iter()
                 .flatten()
