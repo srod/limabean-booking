@@ -184,11 +184,13 @@ where
     let mut lot_cost_currency_lookup = HashMap::<B::Account, Option<B::Currency>>::default();
     for u in unknown {
         let u_account = u.posting.account();
-        // For postings with a cost spec but no cost currency (e.g. {}), infer the bucket
-        // from the cost currency of existing lots rather than the position currency. This
+        // For postings with a cost or price which names no currency (e.g. {} or @ 2), infer the
+        // bucket from the cost currency of existing lots rather than the position currency. This
         // places {} reductions in the same group as explicit-cost buys so they can balance.
-        // What is held is no currency for a cost: where the lots don't say one, nothing does.
-        let bucket = if u.posting.cost().is_some() && u.cost_currency.is_none() {
+        // What is held is no currency for a cost or price: where the lots don't say one,
+        // nothing does.
+        let converted = u.posting.cost().is_some() || u.posting.price().is_some();
+        let bucket = if converted && u.cost_currency.is_none() {
             lot_cost_currency(u_account, inventory, &mut lot_cost_currency_lookup)
         } else {
             account_currency(u_account, inventory, &mut account_currency_lookup)
