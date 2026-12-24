@@ -1,9 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 mod book;
-#[cfg(test)]
-pub(crate) use book::book_with_residuals;
-pub use book::{book, is_supported_method};
+pub use book::{BookingsAndResiduals, Residuals, book, book_with_residuals, is_supported_method};
 
 mod categorize;
 pub(crate) use categorize::{CategorizedByCurrency, categorize_by_currency};

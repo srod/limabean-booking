@@ -63,20 +63,25 @@ where
     Ok(bookings)
 }
 
-pub(crate) type Residuals<C, N> = HashMap<C, N>;
+/// What each currency is left with where a transaction doesn't balance, within no tolerance.
+pub type Residuals<C, N> = HashMap<C, N>;
 
-pub(crate) struct BookingsAndResiduals<'p, B, P>
+/// The result of [book_with_residuals].
+#[derive(Debug)]
+pub struct BookingsAndResiduals<'p, B, P>
 where
     B: BookingTypes,
     P: PostingSpec<Types = B> + Debug,
 {
-    pub(crate) bookings: Bookings<'p, B, P>,
-    pub(crate) residuals: Residuals<B::Currency, B::Number>,
+    /// The interpolated postings and updated inventory, as [book] gives them.
+    pub bookings: Bookings<'p, B, P>,
+    /// Empty when the transaction balances.
+    pub residuals: Residuals<B::Currency, B::Number>,
 }
 
-// this exists so we can test the booking algorithm with unbalanced transactions
-// as per OG Beancount booking_full_test.py
-pub(crate) fn book_with_residuals<'a, 'p, 'i, B, P, T, I, M>(
+/// As [book], but a transaction which doesn't balance is booked all the same, for a caller which
+/// judges the balance itself.
+pub fn book_with_residuals<'a, 'p, 'i, B, P, T, I, M>(
     date: B::Date,
     postings: &[&'p P],
     tolerance: &T,
