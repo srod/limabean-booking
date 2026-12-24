@@ -27,12 +27,12 @@ where
     let mut auto_postings = HashMap::default();
     let mut unknown = Vec::default();
 
-    categorize_with_auto_postings_and_unknowns(
+    let second_auto = categorize_with_auto_postings_and_unknowns(
         postings,
         &mut currency_groups,
         &mut auto_postings,
         &mut unknown,
-    )?;
+    );
 
     // if we have a single unknown posting and all others are of the same currency,
     // infer that for the unknown
@@ -45,6 +45,19 @@ where
 
     // infer all other unknown postings from account inference
     infer_unknowns_from_account_inference(unknown, inventory, &mut currency_groups)?;
+
+    // every posting is categorized before a second auto posting is objected to
+    if let Some(idx) = second_auto {
+        return Err(BookingError::Posting(
+            idx,
+            PostingBookingError::AmbiguousAutoPost,
+        ));
+    }
+
+    // the groups are booked in the order of the first posting written in each, however its
+    // currency was told
+    currency_groups
+        .sort_groups_by_key(|postings| postings.iter().map(|annotated| annotated.idx).min());
 
     categorize_auto_postings(auto_postings, &mut currency_groups)?;
 
@@ -59,11 +72,13 @@ pub(crate) fn categorize_with_auto_postings_and_unknowns<'p, B, P>(
     currency_groups: &mut OrderedMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
     auto_postings: &mut HashMap<Option<B::Currency>, AnnotatedPosting<'p, P, B::Currency>>,
     unknown: &mut Vec<AnnotatedPosting<'p, P, B::Currency>>,
-) -> Result<(), BookingError>
+) -> Option<usize>
 where
     B: BookingTypes,
     P: PostingSpec<Types = B> + Debug,
 {
+    // the first auto posting whose currency group already had one
+    let mut second_auto = None;
     for (idx, posting) in postings.iter().enumerate() {
         let annotated = annotate(*posting, idx);
 
@@ -71,13 +86,10 @@ where
 
         if posting.units().is_none() && posting.currency().is_none() {
             if auto_postings.contains_key(&bucket) {
-                return Err(BookingError::Posting(
-                    idx,
-                    PostingBookingError::AmbiguousAutoPost,
-                ));
+                second_auto.get_or_insert(idx);
+            } else {
+                auto_postings.insert(bucket, annotated);
             }
-
-            auto_postings.insert(bucket, annotated);
         } else if let Some(bucket) = bucket {
             currency_groups.push_or_insert(bucket, annotated);
         } else {
@@ -85,7 +97,7 @@ where
         }
     }
 
-    Ok(())
+    second_auto
 }
 
 // annotate a posting along with its index in the list of postings

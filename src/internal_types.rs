@@ -36,6 +36,17 @@ impl<K, V> OrderedMapOfVec<K, V> {
         }
     }
 
+    /// Reorder the groups.
+    pub(crate) fn sort_groups_by_key<S: Ord>(&mut self, mut key: impl FnMut(&[V]) -> S)
+    where
+        K: Eq + Hash + Clone,
+    {
+        self.groups.sort_by_key(|(_, values)| key(values));
+        for (i, (k, _)) in self.groups.iter().enumerate() {
+            self.index.insert(k.clone(), i);
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.groups.len()
     }
