@@ -1,0 +1,254 @@
+//! The order of the currency groups and what booking works out, as a caller of
+//! [book_with_residuals] sees them. The values are those of `bean-check` 3.2.3, except where the
+//! defaults of [Tolerance] are tested.
+
+use beancount_parser_lima as parser;
+use rust_decimal::Decimal;
+use rust_decimal_macros::dec;
+
+use crate::{
+    Booking, BookingError, BookingsAndResiduals, Inventory, LimaParserBookingTypes, LimaTolerance,
+    PostingBookingError, PostingSpec, book_with_residuals,
+};
+
+/// A posting which a caller added for one currency of an auto posting.
+#[derive(Clone, Debug)]
+struct Fed<'a> {
+    posting: &'a parser::Spanned<parser::Posting<'a>>,
+    stands_in: bool,
+}
+
+impl<'a> PostingSpec for Fed<'a> {
+    type Types = LimaParserBookingTypes<'a>;
+    type CostSpec = parser::CostSpec<'a>;
+    type PriceSpec = parser::PriceSpec<'a>;
+
+    fn account(&self) -> &'a str {
+        PostingSpec::account(self.posting)
+    }
+
+    fn units(&self) -> Option<Decimal> {
+        PostingSpec::units(self.posting)
+    }
+
+    fn currency(&self) -> Option<&'a str> {
+        PostingSpec::currency(self.posting)
+    }
+
+    fn cost(&self) -> Option<&Self::CostSpec> {
+        PostingSpec::cost(self.posting)
+    }
+
+    fn price(&self) -> Option<&Self::PriceSpec> {
+        PostingSpec::price(self.posting)
+    }
+
+    fn stands_in_for_auto(&self) -> bool {
+        self.stands_in
+    }
+}
+
+/// What a caller sees of one transaction: each posting's units, cost and price, and the groups.
+#[derive(PartialEq, Debug)]
+struct Seen {
+    units: Vec<Decimal>,
+    costs: Vec<Decimal>,
+    prices: Vec<(Decimal, String)>,
+    currencies: Vec<String>,
+}
+
+/// Book the last transaction of `source` after those before it, under STRICT. The postings at
+/// `stand_ins` of the last one stand in for an auto posting.
+fn booked(source: &str, stand_ins: &[usize]) -> Result<Seen, BookingError> {
+    let sources = parser::BeancountSources::from(source);
+    let parser = parser::BeancountParser::new(&sources);
+    let parser::ParseSuccess {
+        directives,
+        options,
+        ..
+    } = parser
+        .parse()
+        .unwrap_or_else(|_| panic!("unexpected parse failure in test data"));
+    let tolerance: LimaTolerance = (&options).into();
+    let mut inventory: Inventory<LimaParserBookingTypes> = Inventory::default();
+    let mut seen = None;
+    let transactions = directives.iter().filter_map(|d| match d.variant() {
+        parser::DirectiveVariant::Transaction(t) => Some((*d.date().item(), t)),
+        _ => None,
+    });
+    let count = transactions.clone().count();
+    for (at, (date, transaction)) in transactions.enumerate() {
+        let last = at + 1 == count;
+        let fed = transaction
+            .postings()
+            .enumerate()
+            .map(|(i, posting)| Fed {
+                posting,
+                stands_in: last && stand_ins.contains(&i),
+            })
+            .collect::<Vec<_>>();
+        let postings = fed.iter().collect::<Vec<_>>();
+        let BookingsAndResiduals {
+            bookings,
+            currencies,
+            ..
+        } = book_with_residuals(
+            date,
+            &postings,
+            &tolerance,
+            |account| inventory.get(&account),
+            |_| Booking::Strict,
+        )?;
+        seen = Some(Seen {
+            units: bookings
+                .interpolated_postings
+                .iter()
+                .map(|p| p.units)
+                .collect(),
+            costs: bookings
+                .interpolated_postings
+                .iter()
+                .filter_map(|p| p.cost.as_ref())
+                .flat_map(|costs| costs.iter().map(|(_, c)| c.per_unit))
+                .collect(),
+            prices: bookings
+                .interpolated_postings
+                .iter()
+                .filter_map(|p| p.price.as_ref())
+                .map(|price| (price.per_unit, price.currency.to_string()))
+                .collect(),
+            currencies: currencies.iter().map(ToString::to_string).collect(),
+        });
+        for (account, positions) in bookings.updated_inventory {
+            inventory.insert(account, positions);
+        }
+    }
+    Ok(seen.expect("no transaction in test data"))
+}
+
+const HELD: &str = r#"
+2026-01-02 *
+  Assets:S  10 AAA {1 EUR}
+  Assets:C  -10 EUR
+"#;
+
+fn after_holding(postings: &str, stand_ins: &[usize]) -> Seen {
+    booked(&format!("{HELD}\n2026-01-04 *\n{postings}"), stand_ins)
+        .unwrap_or_else(|e| panic!("unexpected failure {e} for\n{postings}"))
+}
+
+#[test]
+fn groups_are_in_the_order_of_the_first_posting_which_names_their_currency() {
+    // only the lots say the sale is in euros, so the posting which names them comes first
+    let seen = after_holding(
+        "  Assets:S  -1 AAA {}\n  Assets:C  5 USD\n  Assets:C  -5 USD\n  Assets:C  1 EUR\n",
+        &[],
+    );
+    assert_eq!(seen.currencies, ["USD", "EUR"]);
+    // and where none does, the first one told it from the lots has its place
+    let seen = after_holding(
+        "  Assets:S  -1 AAA {}\n  Assets:C  5 USD\n  Assets:C  -5 USD\n  Assets:C  5 GBP\n  Assets:C  -5 GBP\n",
+        &[],
+    );
+    assert_eq!(seen.currencies, ["EUR", "USD", "GBP"]);
+}
+
+#[test]
+fn a_posting_which_stands_in_for_an_auto_posting_does_not_order_the_groups() {
+    let postings = "  Assets:C  0 GBP\n  Assets:C  5 USD\n  Assets:C  -5 GBP\n";
+    assert_eq!(after_holding(postings, &[]).currencies, ["GBP", "USD"]);
+    assert_eq!(after_holding(postings, &[0]).currencies, ["USD", "GBP"]);
+}
+
+#[test]
+fn a_second_auto_posting_is_objected_to_after_every_posting_has_a_currency() {
+    let source = "\n2026-01-04 *\n  Assets:C\n  Assets:C\n  Assets:S  1 BBB {2}\n";
+    assert_eq!(
+        booked(source, &[]),
+        Err(BookingError::Posting(
+            2,
+            PostingBookingError::CannotInferAnything
+        ))
+    );
+}
+
+#[test]
+fn a_cost_is_worked_out_from_a_sum_too_small_to_count_against_the_balance() {
+    let seen = after_holding(
+        "  Assets:C  -100.001 EUR\n  Assets:C  100.00 EUR\n  Assets:X  4 BBB {EUR}\n",
+        &[],
+    );
+    assert_eq!(seen.costs, [dec!(0.00025)]);
+}
+
+#[test]
+fn a_price_worked_out_has_no_sign() {
+    let seen = after_holding("  Assets:C  5 EUR\n  Assets:X  2 BBB @ EUR\n", &[]);
+    assert_eq!(seen.prices, [(dec!(2.5), "EUR".to_string())]);
+}
+
+#[test]
+fn a_price_which_names_no_currency_takes_the_one_the_lots_cost_not_the_cash_held() {
+    let held = "\n2026-01-02 *\n  Assets:S  10 AAA {1 EUR}\n  Assets:X  10 USD\n  Assets:C  -10 EUR\n  Assets:C  -10 USD\n";
+    let sale = |account: &str| {
+        format!(
+            "{held}\n2026-01-04 *\n  Assets:{account}  5 BBB @ 2\n  Assets:C  -10 EUR\n  Assets:C  -1 GBP\n  Assets:C  1 GBP\n"
+        )
+    };
+    assert_eq!(
+        booked(&sale("S"), &[]).unwrap().prices,
+        [(dec!(2), "EUR".to_string())]
+    );
+    assert_eq!(
+        booked(&sale("X"), &[]),
+        Err(BookingError::Posting(
+            0,
+            PostingBookingError::CannotInferAnything
+        ))
+    );
+}
+
+#[test]
+fn a_posting_with_braces_alone_lacks_numbers_and_is_no_auto_posting() {
+    let source = format!("{HELD}\n2026-01-04 *\n  Assets:S  {{}}\n  Assets:C  5 EUR\n  Assets:C\n");
+    assert_eq!(
+        booked(&source, &[]),
+        Err(BookingError::Posting(
+            0,
+            PostingBookingError::TooManyMissingNumbers
+        ))
+    );
+}
+
+#[test]
+fn a_cost_and_a_price_are_worked_out_from_a_sum_which_started_again_at_zero() {
+    let paid = "  Assets:C  -2.00 EUR\n  Assets:C  2.00 EUR\n  Assets:C  -6 EUR\n";
+    let cost = after_holding(&format!("{paid}  Assets:X  3 BBB {{EUR}}\n"), &[]).costs;
+    let price = after_holding(&format!("{paid}  Assets:X  3 BBB @ EUR\n"), &[]).prices;
+    assert_eq!(cost[0].to_string(), "2");
+    assert_eq!(price[0].0.to_string(), "2");
+}
+
+#[test]
+fn units_left_out_with_nothing_left_for_them_add_nothing() {
+    let paid = "  Assets:C  -100 EUR\n  Assets:C  100 EUR\n";
+    for posting in ["Assets:X  BBB {3 EUR}", "Assets:X  BBB @ 3 EUR"] {
+        let seen = after_holding(&format!("{paid}  {posting}\n"), &[]);
+        assert_eq!(seen.costs, [] as [Decimal; 0], "{posting}");
+        assert_eq!(seen.prices, [], "{posting}");
+    }
+}
+
+// A caller which overrides none of the hooks of the tolerance gets the weights and units rounded
+// as before.
+#[test]
+fn by_default_a_weight_and_units_left_out_are_rounded_to_the_places_of_what_they_come_from() {
+    // 1.5 at 1.333 weighs 2.0, to the places of the units, so that the cost is 8.0 / 4
+    let seen = after_holding(
+        "  Assets:X  1.5 BBB {1.333 EUR}\n  Assets:C  -10 EUR\n  Assets:X  4 CCC {EUR}\n",
+        &[],
+    );
+    assert_eq!(seen.costs, [dec!(1.333), dec!(2)]);
+    let seen = after_holding("  Assets:C  -10.00 EUR\n  Assets:X  BBB {3 EUR}\n", &[]);
+    assert_eq!(seen.units, [dec!(-10.00), dec!(3.33)]);
+}

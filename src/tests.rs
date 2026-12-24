@@ -6,3 +6,5 @@ mod helpers;
 use helpers::*;
 
 mod positions;
+
+mod rules;
