@@ -143,17 +143,6 @@ where
         }
     }
 
-    /// Whether what a posting yet to be booked leaves out is its cost: it has its units.
-    pub(crate) fn lacks_cost(&self) -> bool {
-        match self {
-            BookedOrUnbookedPosting::Booked(_) => false,
-            BookedOrUnbookedPosting::Unbooked(unbooked) => {
-                let p = unbooked.posting;
-                p.units().is_some() && p.cost().is_some()
-            }
-        }
-    }
-
     /// Whether a posting yet to be booked leaves out both its units and the number of its cost
     /// or price, so that no weight could give the two.
     pub(crate) fn lacks_two_numbers(&self) -> bool {

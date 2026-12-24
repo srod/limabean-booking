@@ -62,9 +62,8 @@ where
     if let [i_unknown] = unknown[..] {
         // What a posting with a cost or price leaves out is worked out from the sum as it is,
         // also one too small to count against the balance.
-        let unknown = &costeds[i_unknown];
-        let weight = if unknown.is_converted() {
-            sum_weights(&weights, unknown.lacks_cost())?
+        let weight = if costeds[i_unknown].is_converted() {
+            sum_weights(&weights)?
         } else {
             residual.unwrap_or_default()
         };
@@ -91,12 +90,9 @@ where
 }
 
 /// The sum of the weights known, one at a time in the order written. The first is taken as it
-/// is. Where `restarts_at_zero`, a sum which reaches zero forgets its terms, so their places
-/// are not those of what is worked out from it.
-fn sum_weights<N: Number>(
-    weights: &[Option<N>],
-    restarts_at_zero: bool,
-) -> Result<N, TransactionBookingError> {
+/// is, and a sum which reaches zero forgets its terms, so their places are not those of what
+/// is worked out from it.
+fn sum_weights<N: Number>(weights: &[Option<N>]) -> Result<N, TransactionBookingError> {
     let mut sum: Option<N> = None;
     for &weight in weights.iter().flatten() {
         let next = match sum {
@@ -105,7 +101,7 @@ fn sum_weights<N: Number>(
                 .ok_or(TransactionBookingError::Overflow)?,
             None => weight,
         };
-        sum = (!restarts_at_zero || next != N::zero()).then_some(next);
+        sum = (next != N::zero()).then_some(next);
     }
     Ok(sum.unwrap_or_default())
 }
