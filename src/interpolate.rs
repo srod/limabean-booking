@@ -136,31 +136,36 @@ where
         annotated.posting.cost(),
         annotated.posting.price(),
     ) {
-        // no units at a cost to work out add nothing, whatever there is left to pay
+        // no units at a cost to work out add nothing, whatever there is left to pay; neither
+        // do units left out where there is nothing left for them
         (
             Some(UnitsAndConversion {
                 units,
                 conversion: None,
             }),
             Some(currency),
-            Some(_),
-            _,
-        ) if units.sign().is_none() => Ok((
-            Interpolated {
-                posting: annotated.posting,
-                idx: annotated.idx,
-                units,
-                currency,
-                cost: Some(PostingCosts {
-                    cost_currency: annotated
-                        .cost_currency
-                        .unwrap_or_else(|| group_currency.clone()),
-                    adjustments: Vec::new(),
-                }),
-                price: None,
-            },
-            false,
-        )),
+            cost,
+            price,
+        ) if units.sign().is_none()
+            && (cost.is_some() || price.is_some() && annotated.posting.units().is_none()) =>
+        {
+            Ok((
+                Interpolated {
+                    posting: annotated.posting,
+                    idx: annotated.idx,
+                    units,
+                    currency,
+                    cost: cost.map(|_| PostingCosts {
+                        cost_currency: annotated
+                            .cost_currency
+                            .unwrap_or_else(|| group_currency.clone()),
+                        adjustments: Vec::new(),
+                    }),
+                    price: None,
+                },
+                false,
+            ))
+        }
         (_, _, None, None) => {
             // simple case with no cost or price
             Ok((
@@ -454,6 +459,13 @@ where
     B: BookingTypes,
     T: Tolerance<Types = B>,
 {
+    // nothing left for them is no units, however they would be written
+    if weight.sign().is_none() {
+        return Ok(Some(UnitsAndConversion {
+            units: B::Number::zero(),
+            conversion: None,
+        }));
+    }
     let Some(units) = tolerance.units_left_out(weight, per_unit, currency) else {
         return Ok(None);
     };

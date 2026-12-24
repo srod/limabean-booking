@@ -3,7 +3,7 @@ use std::{fmt::Debug, iter::repeat_n};
 
 use super::{
     AnnotatedPosting, Booking, BookingError, BookingTypes, Bookings, CategorizedByCurrency,
-    Interpolated, Interpolation, Inventory, Positions, PostingSpec, Reductions, Tolerance,
+    Interpolated, Interpolation, Inventory, Number, Positions, PostingSpec, Reductions, Tolerance,
     TransactionBookingError, book_reductions, categorize_by_currency, interpolate_from_costed,
 };
 
@@ -213,7 +213,7 @@ where
     let updated_inventory_for_cur = book_augmentations(
         booked_and_unbooked_postings
             .iter()
-            .filter_map(|(p, booked)| (!booked).then_some(p)),
+            .filter_map(|(p, booked)| (!booked && !adds_nothing(p)).then_some(p)),
         |account| {
             accumulator
                 .updated_inventory
@@ -235,6 +235,16 @@ where
     }
 
     Ok(())
+}
+
+/// Whether a posting which left its units out found none to add, at no cost or price either:
+/// the account doesn't then hold a zero of them.
+fn adds_nothing<B, P>(p: &Interpolated<'_, B, P>) -> bool
+where
+    B: BookingTypes,
+    P: PostingSpec<Types = B>,
+{
+    p.posting.units().is_none() && p.units.sign().is_none() && p.cost.is_none()
 }
 
 fn incorporate_inventory_updates<B>(updates: Inventory<B>, inventory: &mut Inventory<B>)
