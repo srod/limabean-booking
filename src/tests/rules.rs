@@ -55,8 +55,6 @@ struct Seen {
     costs: Vec<Decimal>,
     prices: Vec<(Decimal, String)>,
     currencies: Vec<String>,
-    /// The first posting booked in a commodity taken from its account.
-    from_account: Option<usize>,
     /// The commodity of each position now in an account the transaction added to.
     held: Vec<String>,
 }
@@ -95,7 +93,6 @@ fn booked(source: &str, stand_ins: &[usize]) -> Result<Seen, BookingError> {
         let BookingsAndResiduals {
             bookings,
             currencies,
-            from_account,
             ..
         } = book_with_residuals(
             date,
@@ -105,7 +102,6 @@ fn booked(source: &str, stand_ins: &[usize]) -> Result<Seen, BookingError> {
             |_| Booking::Strict,
         )?;
         seen = Some(Seen {
-            from_account,
             units: bookings
                 .interpolated_postings
                 .iter()
@@ -255,6 +251,44 @@ fn without_units_or_currency_the_account_must_hold_exactly_one_commodity() {
     }
 }
 
+#[test]
+fn a_posting_with_no_commodity_is_booked_in_that_of_its_account() {
+    let source = "\n2026-01-02 *\n  Assets:S  2 AAA {4 EUR}\n  Assets:C\n\n2026-01-04 *\n  Assets:S  -2 {}\n  Assets:C  8 EUR\n";
+    let sources = parser::BeancountSources::from(source);
+    let parser = parser::BeancountParser::new(&sources);
+    let parser::ParseSuccess {
+        directives,
+        options,
+        ..
+    } = parser.parse().ok().expect("test data");
+    let tolerance: LimaTolerance = (&options).into();
+    let mut inventory: Inventory<LimaParserBookingTypes> = Inventory::default();
+    let mut sold = Vec::new();
+    for directive in &directives {
+        let parser::DirectiveVariant::Transaction(transaction) = directive.variant() else {
+            continue;
+        };
+        let postings = transaction.postings().collect::<Vec<_>>();
+        let booked = crate::book(
+            *directive.date().item(),
+            &postings,
+            &tolerance,
+            |account| inventory.get(&account),
+            |_| Booking::Strict,
+        );
+        let booked = booked.expect("booked");
+        sold = booked
+            .interpolated_postings
+            .iter()
+            .map(|p| (p.units, p.currency))
+            .collect();
+        for (account, positions) in booked.updated_inventory {
+            inventory.insert(account, positions);
+        }
+    }
+    assert_eq!(sold, [(dec!(-2), "AAA"), (dec!(8), "EUR")]);
+}
+
 /// The posting of the transaction after [HELD] which booking finds nothing to say the commodity of.
 fn no_commodity(postings: &str) -> Result<Seen, BookingError> {
     booked(&format!("{HELD}\n2026-01-04 *\n{postings}"), &[])
@@ -303,10 +337,9 @@ fn of_two_postings_with_no_commodity_the_first_written_is_blamed() {
     );
 }
 
-// Booked with the commodity of the account, so that what is wrong besides is found; who calls is
-// told which posting did not write it.
+// Booked with the commodity of the account, so what is wrong with it there is found.
 #[test]
-fn what_is_wrong_besides_a_commodity_left_to_the_account_comes_first() {
+fn a_posting_with_no_commodity_fails_as_one_in_that_of_its_account_does() {
     let failed = |posting| Err(BookingError::Posting(0, posting));
     assert_eq!(
         no_commodity("  Assets:S  7 {}\n  Assets:C  10 EUR\n"),
@@ -320,9 +353,6 @@ fn what_is_wrong_besides_a_commodity_left_to_the_account_comes_first() {
         no_commodity("  Assets:S  -1 {9 EUR}\n  Assets:C  9 EUR\n"),
         failed(PostingBookingError::NoPositionMatches)
     );
-    // nothing else wrong: booked, and said
-    let seen = no_commodity("  Assets:C  -14 EUR\n  Assets:S  7 {2 EUR}\n").unwrap();
-    assert_eq!(seen.from_account, Some(1));
 }
 
 #[test]

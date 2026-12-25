@@ -8,8 +8,6 @@ use super::{
 
 pub(crate) struct CategorizedByCurrency<'p, B, P>(
     pub(crate) OrderedMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
-    /// The first posting given the commodity of its account.
-    pub(crate) Option<usize>,
 )
 where
     B: BookingTypes,
@@ -59,7 +57,6 @@ where
     // a posting with a cost or price which names no commodity, with units or without, takes that
     // of its account, and there is none to take unless the account holds exactly one
     let mut held = HashMap::default();
-    let mut from_account = None;
     let mut taken = HashMap::<usize, B::Currency>::default();
     for (idx, posting) in postings.iter().enumerate() {
         if posting.currency().is_some() || posting.cost().is_none() && posting.price().is_none() {
@@ -71,7 +68,6 @@ where
                 PostingBookingError::CannotInferAnything,
             ));
         };
-        from_account.get_or_insert(idx);
         taken.insert(idx, commodity);
     }
     for annotated in currency_groups.values_mut() {
@@ -95,7 +91,7 @@ where
     // inferred postings were added last, but a posting sees what those written before it did
     currency_groups.sort_each_group_by_key(|annotated| annotated.idx);
 
-    Ok(CategorizedByCurrency(currency_groups, from_account))
+    Ok(CategorizedByCurrency(currency_groups))
 }
 
 pub(crate) fn categorize_with_auto_postings_and_unknowns<'p, B, P>(
