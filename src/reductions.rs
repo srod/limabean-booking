@@ -271,7 +271,8 @@ where
                 .enumerate()
                 .filter_map(|(i, pos)| {
                     if i == matched_position_idx {
-                        match pos.with_accumulated(posting_units) {
+                        // the lot takes the row's digits too
+                        match pos.with_accumulated(taken) {
                             Ok(updated_pos) => {
                                 (updated_pos.units != Number::zero()).then_some(Ok(updated_pos))
                             }
@@ -436,8 +437,10 @@ where
             -updated_position_units[*i]
         };
 
+        // the row's units, which the lot takes too
+        let row = as_held(consumed, updated_position_units[*i]);
         updated_position_units[*i] = updated_position_units[*i]
-            .checked_add(consumed)
+            .checked_add(row)
             .ok_or(TransactionBookingError::Overflow)?;
         remaining_units = remaining_units
             .checked_sub(consumed)
@@ -445,7 +448,7 @@ where
 
         adjustments.push(PostingCost {
             date: cost_i.date,
-            units: as_held(consumed, positions[*i].units),
+            units: row,
             per_unit: cost_i.per_unit,
             total: cost_i.total,
             label: cost_i.label.as_ref().cloned(),

@@ -414,7 +414,7 @@ fn a_lot_taken_whole_is_written_as_it_was_held() {
 #[test]
 fn a_tie_with_a_lot_of_the_same_sign_keeps_the_sign() {
     let held = "\n2026-01-02 *\n  Assets:S  5.00 AAA {1 USD}\n  Assets:C\n\n2026-01-03 *\n  Assets:S  -9 AAA\n  Assets:C  9 AAA\n";
-    let more = "\n2026-01-04 *\n  Assets:S  5 AAA {1 USD}\n  Assets:C\n";
+    let more = "\n2026-01-04 *\n  Assets:S  5.000 AAA {1 USD}\n  Assets:C\n";
     let seen = booked(&format!("{held}{more}"), &[]).unwrap();
     assert_eq!(seen.lot_units, ["5.00"]);
     let sale = "\n2026-01-05 *\n  Assets:S  -10 AAA {}\n  Assets:C\n";
