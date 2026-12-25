@@ -55,25 +55,21 @@ where
     }
 
     // a posting with a cost or price which names no commodity, with units or without, takes that
-    // of its account, and there is none to take unless the account holds exactly one
+    // of its account, and there is none to take unless the account holds exactly one. They are
+    // asked group by group, the postings whose group was inferred after the others of theirs
     let mut held = HashMap::default();
-    let mut taken = HashMap::<usize, B::Currency>::default();
-    for (idx, posting) in postings.iter().enumerate() {
+    for annotated in currency_groups.values_mut() {
+        let posting = annotated.posting;
         if posting.currency().is_some() || posting.cost().is_none() && posting.price().is_none() {
             continue;
         }
         let Some(commodity) = account_currency(posting.account(), inventory, &mut held) else {
             return Err(BookingError::Posting(
-                idx,
+                annotated.idx,
                 PostingBookingError::CannotInferAnything,
             ));
         };
-        taken.insert(idx, commodity);
-    }
-    for annotated in currency_groups.values_mut() {
-        if let Some(commodity) = taken.remove(&annotated.idx) {
-            annotated.currency = Some(commodity);
-        }
+        annotated.currency = Some(commodity);
     }
 
     // the groups are booked in the order of the first posting which names the currency of each,

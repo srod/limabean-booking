@@ -337,6 +337,20 @@ fn of_two_postings_with_no_commodity_the_first_written_is_blamed() {
     );
 }
 
+// A posting whose group is inferred comes after those which name their currency, so the one
+// written first is not the one blamed.
+#[test]
+fn a_missing_commodity_is_asked_for_group_by_group() {
+    let postings = "  Assets:T  1 {2}\n  Assets:X  3 {2 EUR}\n  Assets:C\n";
+    assert_eq!(
+        no_commodity(postings),
+        Err(BookingError::Posting(
+            1,
+            PostingBookingError::CannotInferAnything
+        ))
+    );
+}
+
 // Booked with the commodity of the account, so what is wrong with it there is found.
 #[test]
 fn a_posting_with_no_commodity_fails_as_one_in_that_of_its_account_does() {
