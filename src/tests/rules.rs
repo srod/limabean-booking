@@ -409,6 +409,19 @@ fn a_lot_taken_whole_is_written_as_it_was_held() {
     );
 }
 
+// A posting can be matched with a lot of its own sign, where the account holds the other sign
+// without a cost: the digits are the lot's, the sign stays the posting's and the lot grows.
+#[test]
+fn a_tie_with_a_lot_of_the_same_sign_keeps_the_sign() {
+    let held = "\n2026-01-02 *\n  Assets:S  5.00 AAA {1 USD}\n  Assets:C\n\n2026-01-03 *\n  Assets:S  -9 AAA\n  Assets:C  9 AAA\n";
+    let more = "\n2026-01-04 *\n  Assets:S  5 AAA {1 USD}\n  Assets:C\n";
+    let seen = booked(&format!("{held}{more}"), &[]).unwrap();
+    assert_eq!(seen.lot_units, ["5.00"]);
+    let sale = "\n2026-01-05 *\n  Assets:S  -10 AAA {}\n  Assets:C\n";
+    let seen = booked(&format!("{held}{more}{sale}"), &[]).unwrap();
+    assert_eq!(seen.lot_units, ["-10.00"]);
+}
+
 // The same over several lots, in the order FIFO takes them.
 #[test]
 fn the_last_of_several_lots_taken_whole_is_written_as_it_was_held() {

@@ -264,12 +264,7 @@ where
     } else {
         // Book 'em, Danno!
         let matched_cost = matched_cost.as_ref().unwrap();
-        // the same number may be written differently: the row has the lot's digits
-        let taken = if posting_units.abs() == matched_units.abs() {
-            -*matched_units
-        } else {
-            posting_units
-        };
+        let taken = as_held(posting_units, *matched_units);
         let updated_positions = Positions::from_previous(
             previous_positions
                 .iter()
@@ -310,6 +305,21 @@ where
             }),
             updated_positions,
         ))
+    }
+}
+
+// The units of a row. A lot taken whole is written with the digits it is held in, `-2.00` for `-2`
+// of a lot of `2.00`; the sign stays that of the posting, which may be the lot's own.
+fn as_held<N>(units: N, held: N) -> N
+where
+    N: Number + Copy,
+{
+    if units.abs() != held.abs() {
+        units
+    } else if units.sign() == held.sign() {
+        held
+    } else {
+        -held
     }
 }
 
@@ -420,8 +430,7 @@ where
 
     for i in matched {
         let cost_i = positions[*i].cost.as_ref().unwrap();
-        // of a lot and as much left to sell, the lot's digits
-        let consumed = if remaining_units.abs() < updated_position_units[*i].abs() {
+        let consumed = if remaining_units.abs() <= updated_position_units[*i].abs() {
             remaining_units
         } else {
             -updated_position_units[*i]
@@ -436,7 +445,7 @@ where
 
         adjustments.push(PostingCost {
             date: cost_i.date,
-            units: consumed,
+            units: as_held(consumed, positions[*i].units),
             per_unit: cost_i.per_unit,
             total: cost_i.total,
             label: cost_i.label.as_ref().cloned(),
