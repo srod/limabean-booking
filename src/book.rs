@@ -3,8 +3,9 @@ use std::{fmt::Debug, iter::repeat_n};
 
 use super::{
     AnnotatedPosting, Booking, BookingError, BookingTypes, Bookings, CategorizedByCurrency,
-    Interpolated, Interpolation, Inventory, Number, Positions, PostingSpec, Reductions, Tolerance,
-    TransactionBookingError, book_reductions, categorize_by_currency, interpolate_from_costed,
+    Interpolated, Interpolation, Inventory, Number, Positions, PostingBookingError, PostingSpec,
+    Reductions, Tolerance, TransactionBookingError, book_reductions, categorize_by_currency,
+    interpolate_from_costed,
 };
 
 /// Whether the given booking method is supported by this crate.
@@ -46,6 +47,7 @@ where
     let BookingsAndResiduals {
         bookings,
         residuals,
+        from_account,
         ..
     } = book_with_residuals(date, postings, tolerance, inventory, method)?;
     if !residuals.is_empty() {
@@ -58,6 +60,12 @@ where
             .join(", ");
         return Err(BookingError::Transaction(
             TransactionBookingError::Unbalanced(message),
+        ));
+    }
+    if let Some(idx) = from_account {
+        return Err(BookingError::Posting(
+            idx,
+            PostingBookingError::CannotInferCurrency,
         ));
     }
 
@@ -84,6 +92,10 @@ where
     /// The currency of each group, in the order the groups were booked. A group may have left
     /// no posting with units.
     pub currencies: Vec<B::Currency>,
+    /// The first posting with a cost or price which was booked in the commodity its account holds,
+    /// as it writes none. [book] refuses it; a caller which does the same should do so only when
+    /// nothing else is wrong.
+    pub from_account: Option<usize>,
 }
 
 /// As [book], but a transaction which doesn't balance is booked all the same, for a caller which
@@ -104,7 +116,8 @@ where
     'a: 'i,
     'p: 'i,
 {
-    let CategorizedByCurrency(currency_groups) = categorize_by_currency(postings, inventory)?;
+    let CategorizedByCurrency(currency_groups, from_account) =
+        categorize_by_currency(postings, inventory)?;
 
     let mut booking_accumulator = BookingAccumulator::new(postings.len());
     // let mut interpolated_postings = repeat_n(None, postings.len()).collect::<Vec<_>>();
@@ -145,6 +158,7 @@ where
         residuals,
         reducing,
         currencies,
+        from_account,
     })
 }
 

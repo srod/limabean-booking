@@ -29,6 +29,10 @@ impl<K, V> OrderedMapOfVec<K, V> {
         }
     }
 
+    pub(crate) fn values_mut(&mut self) -> impl Iterator<Item = &mut V> {
+        self.groups.iter_mut().flat_map(|(_, values)| values)
+    }
+
     /// Reorder the values within each group; the groups keep their order.
     pub(crate) fn sort_each_group_by_key<S: Ord>(&mut self, mut key: impl FnMut(&V) -> S) {
         for (_, values) in &mut self.groups {

@@ -8,6 +8,8 @@ use super::{
 
 pub(crate) struct CategorizedByCurrency<'p, B, P>(
     pub(crate) OrderedMapOfVec<B::Currency, AnnotatedPosting<'p, P, B::Currency>>,
+    /// The first posting given the commodity of its account.
+    pub(crate) Option<usize>,
 )
 where
     B: BookingTypes,
@@ -57,15 +59,25 @@ where
     // a posting with a cost or price which names no commodity, with units or without, takes that
     // of its account, and there is none to take unless the account holds exactly one
     let mut held = HashMap::default();
-    if let Some((idx, _)) = postings.iter().enumerate().find(|(_, posting)| {
-        posting.currency().is_none()
-            && (posting.cost().is_some() || posting.price().is_some())
-            && account_currency(posting.account(), inventory, &mut held).is_none()
-    }) {
-        return Err(BookingError::Posting(
-            idx,
-            PostingBookingError::CannotInferAnything,
-        ));
+    let mut from_account = None;
+    let mut taken = HashMap::<usize, B::Currency>::default();
+    for (idx, posting) in postings.iter().enumerate() {
+        if posting.currency().is_some() || posting.cost().is_none() && posting.price().is_none() {
+            continue;
+        }
+        let Some(commodity) = account_currency(posting.account(), inventory, &mut held) else {
+            return Err(BookingError::Posting(
+                idx,
+                PostingBookingError::CannotInferAnything,
+            ));
+        };
+        from_account.get_or_insert(idx);
+        taken.insert(idx, commodity);
+    }
+    for annotated in currency_groups.values_mut() {
+        if let Some(commodity) = taken.remove(&annotated.idx) {
+            annotated.currency = Some(commodity);
+        }
     }
 
     // the groups are booked in the order of the first posting which names the currency of each,
@@ -83,7 +95,7 @@ where
     // inferred postings were added last, but a posting sees what those written before it did
     currency_groups.sort_each_group_by_key(|annotated| annotated.idx);
 
-    Ok(CategorizedByCurrency(currency_groups))
+    Ok(CategorizedByCurrency(currency_groups, from_account))
 }
 
 pub(crate) fn categorize_with_auto_postings_and_unknowns<'p, B, P>(

@@ -55,6 +55,8 @@ struct Seen {
     costs: Vec<Decimal>,
     prices: Vec<(Decimal, String)>,
     currencies: Vec<String>,
+    /// The first posting booked in a commodity taken from its account.
+    from_account: Option<usize>,
     /// The commodity of each position now in an account the transaction added to.
     held: Vec<String>,
 }
@@ -93,6 +95,7 @@ fn booked(source: &str, stand_ins: &[usize]) -> Result<Seen, BookingError> {
         let BookingsAndResiduals {
             bookings,
             currencies,
+            from_account,
             ..
         } = book_with_residuals(
             date,
@@ -102,6 +105,7 @@ fn booked(source: &str, stand_ins: &[usize]) -> Result<Seen, BookingError> {
             |_| Booking::Strict,
         )?;
         seen = Some(Seen {
+            from_account,
             units: bookings
                 .interpolated_postings
                 .iter()
@@ -297,6 +301,28 @@ fn of_two_postings_with_no_commodity_the_first_written_is_blamed() {
             PostingBookingError::CannotInferAnything
         ))
     );
+}
+
+// Booked with the commodity of the account, so that what is wrong besides is found; who calls is
+// told which posting did not write it.
+#[test]
+fn what_is_wrong_besides_a_commodity_left_to_the_account_comes_first() {
+    let failed = |posting| Err(BookingError::Posting(0, posting));
+    assert_eq!(
+        no_commodity("  Assets:S  7 {}\n  Assets:C  10 EUR\n"),
+        failed(PostingBookingError::InferredNegativeCostPerUnit)
+    );
+    assert_eq!(
+        no_commodity("  Assets:S  -50 {}\n  Assets:C  10 EUR\n"),
+        failed(PostingBookingError::NotEnoughLotsToReduce)
+    );
+    assert_eq!(
+        no_commodity("  Assets:S  -1 {9 EUR}\n  Assets:C  9 EUR\n"),
+        failed(PostingBookingError::NoPositionMatches)
+    );
+    // nothing else wrong: booked, and said
+    let seen = no_commodity("  Assets:C  -14 EUR\n  Assets:S  7 {2 EUR}\n").unwrap();
+    assert_eq!(seen.from_account, Some(1));
 }
 
 #[test]
