@@ -53,6 +53,8 @@ impl<'a> PostingSpec for Fed<'a> {
 struct Seen {
     units: Vec<Decimal>,
     costs: Vec<Decimal>,
+    /// The units of each lot taken or added, as written.
+    lot_units: Vec<String>,
     prices: Vec<(Decimal, String)>,
     currencies: Vec<String>,
     /// The commodity of each position now in an account the transaction added to.
@@ -62,6 +64,11 @@ struct Seen {
 /// Book the last transaction of `source` after those before it, under STRICT. The postings at
 /// `stand_ins` of the last one stand in for an auto posting.
 fn booked(source: &str, stand_ins: &[usize]) -> Result<Seen, BookingError> {
+    booked_by(Booking::Strict, source, stand_ins)
+}
+
+/// As [booked], under another method.
+fn booked_by(method: Booking, source: &str, stand_ins: &[usize]) -> Result<Seen, BookingError> {
     let sources = parser::BeancountSources::from(source);
     let parser = parser::BeancountParser::new(&sources);
     let parser::ParseSuccess {
@@ -99,13 +106,19 @@ fn booked(source: &str, stand_ins: &[usize]) -> Result<Seen, BookingError> {
             &postings,
             &tolerance,
             |account| inventory.get(&account),
-            |_| Booking::Strict,
+            |_| method,
         )?;
         seen = Some(Seen {
             units: bookings
                 .interpolated_postings
                 .iter()
                 .map(|p| p.units)
+                .collect(),
+            lot_units: bookings
+                .interpolated_postings
+                .iter()
+                .filter_map(|p| p.cost.as_ref())
+                .flat_map(|costs| costs.iter().map(|(_, c)| c.units.to_string()))
                 .collect(),
             costs: bookings
                 .interpolated_postings
@@ -367,6 +380,42 @@ fn a_posting_with_no_commodity_fails_as_one_in_that_of_its_account_does() {
         no_commodity("  Assets:S  -1 {9 EUR}\n  Assets:C  9 EUR\n"),
         failed(PostingBookingError::NoPositionMatches)
     );
+}
+
+// A row has the digits of the smaller of what the lot holds and what is left to sell, and the
+// lot's where they are equal. STRICT and FIFO take different ways there.
+#[test]
+fn a_lot_taken_whole_is_written_as_it_was_held() {
+    let lots = |held: &str, sales: &str| {
+        let source =
+            format!("\n2026-01-02 *\n{held}  Assets:C\n\n2026-01-04 *\n{sales}  Assets:C\n");
+        booked(&source, &[]).map(|seen| seen.lot_units)
+    };
+    let lot = "  Assets:S  2.00 AAA {1 USD}\n";
+    assert_eq!(lots(lot, "  Assets:S  -2 AAA {}\n").unwrap(), ["-2.00"]);
+    assert_eq!(
+        lots("  Assets:S  2 AAA {1 USD}\n", "  Assets:S  -2.00 AAA {}\n").unwrap(),
+        ["-2"]
+    );
+    assert_eq!(lots(lot, "  Assets:S  -1 AAA {}\n").unwrap(), ["-1"]);
+    // the second sale takes what the first left, which has the digits of the lot
+    assert_eq!(
+        lots(
+            "  Assets:S  5.00 AAA {1 USD}\n",
+            "  Assets:S  -2.0 AAA {}\n  Assets:S  -3 AAA {}\n"
+        )
+        .unwrap(),
+        ["-2.0", "-3.00"]
+    );
+}
+
+// The same over several lots, in the order FIFO takes them.
+#[test]
+fn the_last_of_several_lots_taken_whole_is_written_as_it_was_held() {
+    let inventory_of = "\n2026-01-02 *\n  Assets:S  2 AAA {1 USD}\n  Assets:S  3.0 AAA {2 USD}\n  Assets:S  4 AAA {3 USD}\n  Assets:C\n";
+    let sale = "\n2026-01-04 *\n  Assets:S  -5.00 AAA {}\n  Assets:C\n";
+    let seen = booked_by(Booking::Fifo, &format!("{inventory_of}{sale}"), &[]).unwrap();
+    assert_eq!(seen.lot_units, ["-2", "-3.0"]);
 }
 
 #[test]

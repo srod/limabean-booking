@@ -264,6 +264,12 @@ where
     } else {
         // Book 'em, Danno!
         let matched_cost = matched_cost.as_ref().unwrap();
+        // the same number may be written differently: the row has the lot's digits
+        let taken = if posting_units.abs() == matched_units.abs() {
+            -*matched_units
+        } else {
+            posting_units
+        };
         let updated_positions = Positions::from_previous(
             previous_positions
                 .iter()
@@ -293,7 +299,7 @@ where
                     cost_currency: matched_cost.currency.clone(),
                     adjustments: vec![PostingCost {
                         date: matched_cost.date,
-                        units: posting_units,
+                        units: taken,
                         per_unit: matched_cost.per_unit,
                         total: matched_cost.total,
                         label: matched_cost.label.as_ref().cloned(),
@@ -414,7 +420,8 @@ where
 
     for i in matched {
         let cost_i = positions[*i].cost.as_ref().unwrap();
-        let consumed = if remaining_units.abs() <= updated_position_units[*i].abs() {
+        // of a lot and as much left to sell, the lot's digits
+        let consumed = if remaining_units.abs() < updated_position_units[*i].abs() {
             remaining_units
         } else {
             -updated_position_units[*i]
