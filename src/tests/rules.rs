@@ -251,6 +251,54 @@ fn without_units_or_currency_the_account_must_hold_exactly_one_commodity() {
     }
 }
 
+/// The posting of the transaction after [HELD] which booking finds nothing to say the commodity of.
+fn no_commodity(postings: &str) -> Result<Seen, BookingError> {
+    booked(&format!("{HELD}\n2026-01-04 *\n{postings}"), &[])
+}
+
+#[test]
+fn a_second_auto_posting_is_objected_to_before_a_commodity_nothing_says() {
+    let postings = "  Assets:X  {10 EUR}\n  Assets:C\n  Assets:C\n";
+    assert_eq!(
+        no_commodity(postings),
+        Err(BookingError::Posting(
+            2,
+            PostingBookingError::AmbiguousAutoPost
+        ))
+    );
+}
+
+#[test]
+fn units_with_no_commodity_need_one_from_the_account_before_anything_is_booked() {
+    // the sale written first asks for more than is held, which is found only later
+    for posting in ["7 {GBP}", "7 {}", "0 {EUR}", "7 @ 2 EUR"] {
+        let postings =
+            format!("  Assets:S  -50 AAA {{}}\n  Assets:X  {posting}\n  Assets:C  -10 EUR\n");
+        assert_eq!(
+            no_commodity(&postings),
+            Err(BookingError::Posting(
+                1,
+                PostingBookingError::CannotInferAnything
+            )),
+            "{posting}"
+        );
+    }
+}
+
+#[test]
+fn of_two_postings_with_no_commodity_the_first_written_is_blamed() {
+    // the first can't be told its group, the second can
+    let postings =
+        "  Assets:X  -1 AAA {}\n  Assets:X  {2 EUR}\n  Assets:C  -2 USD\n  Assets:C  2 USD\n";
+    assert_eq!(
+        no_commodity(postings),
+        Err(BookingError::Posting(
+            0,
+            PostingBookingError::CannotInferAnything
+        ))
+    );
+}
+
 #[test]
 fn units_and_the_number_of_a_cost_both_left_out_are_two_numbers_missing() {
     let source = "\n2026-01-04 *\n  Assets:X  BBB {EUR}\n  Assets:C  5 EUR\n";
