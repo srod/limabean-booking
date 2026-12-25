@@ -88,11 +88,21 @@ fn test_positions_cost_strict(
         &[
             ("MSFT", dec!(3), None),
             ("MSFT", dec!(1), Some((date!(2025-04-03), dec!(560.00), "GBP", None, false))),
-            ("HOOL", dec!(5), Some((date!(2025-04-01), dec!(150.00), "NZD", None, false))),
+            ("HOOL", dec!(6), Some((date!(2025-04-01), dec!(150.00), "NZD", None, false))),
             ("HOOL", dec!(3), Some((date!(2025-04-02), dec!(160.00), "NZD", None, false))),
-            ("HOOL", dec!(1), Some((date!(2025-04-01), dec!(150.00), "NZD", None, false))),
             ("MSFT", dec!(1), Some((date!(2025-03-31), dec!(260.00), "USD", None, false))),
         ],
+    )]
+// no lot is matched, yet units at a cost held already are added to it, and none left is no lot
+#[case(r#"
+2025-04-01 txn
+  Assets:Shares  5 HOOL { 150.00 NZD, 2025-04-01 }
+  Assets:Shares -5 HOOL { 150.00 NZD, 2025-04-01 }
+  Assets:Shares  2 HOOL { 160.00 NZD, 2025-04-01 }
+  Assets:Shares -3 HOOL { 160.00 NZD, 2025-04-01 }
+"#,
+        Booking::None,
+        &[("HOOL", dec!(-1), Some((date!(2025-04-01), dec!(160.00), "NZD", None, false)))],
     )]
 fn test_positions_cost_none(
     #[case] source: &str,

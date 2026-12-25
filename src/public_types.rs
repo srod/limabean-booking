@@ -568,23 +568,15 @@ where
         cost: Option<Cost<B>>,
         method: Booking,
     ) -> Result<(), TransactionBookingError> {
-        let held = match method {
-            Booking::Strict
-            | Booking::StrictWithSize
-            | Booking::Fifo
-            | Booking::Lifo
-            | Booking::Hifo => true,
-            // every cost is kept apart
-            Booking::None => cost.is_none(),
-            Booking::Average => todo!("average booking method is not yet implemented"),
+        if method == Booking::Average {
+            todo!("average booking method is not yet implemented");
         }
-        // the latest lots are the likeliest to be added to
-        .then(|| {
-            self.0
-                .iter()
-                .rposition(|held| held.cost == cost && held.currency == currency)
-        })
-        .flatten();
+        // NONE matches no lot, yet adds to an equal one as the other methods do, and the latest
+        // lots are the likeliest to be added to
+        let held = self
+            .0
+            .iter()
+            .rposition(|held| held.cost == cost && held.currency == currency);
 
         let at_cost = cost.is_some();
         let at = if let Some(at) = held {
