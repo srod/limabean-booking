@@ -1,6 +1,8 @@
 use hashbrown::HashMap;
 use std::{fmt::Debug, iter::repeat_n};
 
+use hashbrown::HashSet;
+
 use super::{
     AnnotatedPosting, Booking, BookingError, BookingTypes, Bookings, CategorizedByCurrency,
     Interpolated, Interpolation, Inventory, Number, Positions, PostingSpec, Reductions, Tolerance,
@@ -202,10 +204,16 @@ where
         method,
     )?;
 
-    incorporate_inventory_updates::<B>(
-        updated_inventory_for_cur,
-        &mut accumulator.updated_inventory,
-    );
+    // what each account the group reduces held before it, where an earlier group changed it
+    let reduced = updated_inventory_for_cur
+        .into_iter()
+        .map(|(account, positions)| {
+            let before = accumulator
+                .updated_inventory
+                .insert(account.clone(), positions);
+            (account, before)
+        })
+        .collect::<Vec<_>>();
 
     let Interpolation {
         booked_and_unbooked_postings,
@@ -234,12 +242,81 @@ where
         &mut accumulator.updated_inventory,
     );
 
+    keep_places(
+        reduced,
+        &booked_and_unbooked_postings,
+        &mut accumulator.updated_inventory,
+        inventory,
+        method,
+    )?;
+
     for (p, booked) in booked_and_unbooked_postings.into_iter() {
         let idx = p.idx;
         accumulator.reducing[idx] = booked;
         accumulator.interpolated_postings[idx] = Some(p);
     }
 
+    Ok(())
+}
+
+/// The reductions of a group are matched with what was held before it and applied before what it
+/// adds, but the lots an account keeps are in the order the postings leave them when applied one
+/// after the other as written: a lot topped up before it is sold from stays where it is, and only
+/// one which reaches zero on the way comes back last. So each account the group both reduced and
+/// added to is gone through again; the positions are the same, in that order.
+fn keep_places<'a, 'p, 'i, B, P, I, M>(
+    reduced: Vec<(B::Account, Option<Positions<B>>)>,
+    postings: &[(Interpolated<'p, B, P>, bool)],
+    updated_inventory: &mut Inventory<B>,
+    inventory: I,
+    method: M,
+) -> Result<(), BookingError>
+where
+    B: BookingTypes + 'a,
+    P: PostingSpec<Types = B> + Debug,
+    I: Fn(B::Account) -> Option<&'i Positions<B>> + Copy,
+    M: Fn(B::Account) -> Booking + Copy,
+    'a: 'i,
+{
+    if reduced.is_empty() {
+        return Ok(());
+    }
+    let added_to = postings
+        .iter()
+        .filter(|(p, booked)| !booked && !adds_nothing(p))
+        .map(|(p, _)| p.posting.account())
+        .collect::<HashSet<_>>();
+
+    for (account, before) in reduced {
+        if !added_to.contains(&account) {
+            continue;
+        }
+        let mut positions = before
+            .or_else(|| inventory(account.clone()).cloned())
+            .unwrap_or_default();
+        let account_method = method(account.clone());
+        let mut own = postings
+            .iter()
+            .map(|(p, _)| p)
+            .filter(|p| p.posting.account() == account && !adds_nothing(p))
+            .collect::<Vec<_>>();
+        own.sort_by_key(|p| p.idx);
+        for p in own {
+            if let Some(costs) = p.cost.as_ref() {
+                for (cur, cost) in costs.iter() {
+                    positions.accumulate(
+                        cost.units,
+                        p.currency.clone(),
+                        Some((cur, cost).into()),
+                        account_method,
+                    )?;
+                }
+            } else {
+                positions.accumulate(p.units, p.currency.clone(), None, account_method)?;
+            }
+        }
+        updated_inventory.insert(account, positions);
+    }
     Ok(())
 }
 

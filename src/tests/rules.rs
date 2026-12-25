@@ -422,6 +422,23 @@ fn a_tie_with_a_lot_of_the_same_sign_keeps_the_sign() {
     assert_eq!(seen.lot_units, ["-10.00"]);
 }
 
+// The lots kept are those left by the postings applied one after the other: a lot topped up before
+// it is sold from stays where it is, and only one which reaches zero on the way comes back last.
+#[test]
+fn the_lots_keep_their_places_as_if_the_postings_were_applied_one_by_one() {
+    let held = "\n2026-01-02 *\n  Assets:S  3 AAA {1 USD}\n  Assets:S  2 AAA {2 USD}\n  Assets:C\n";
+    let rows = |mixed: &str, left: &str| {
+        let source = format!(
+            "{held}\n2026-01-03 *\n{mixed}  Assets:C\n\n2026-01-04 *\n  Assets:S  -{left} AAA {{}}\n  Assets:C\n"
+        );
+        booked(&source, &[]).unwrap().lot_units
+    };
+    let buy = "  Assets:S  7 AAA {1 USD, 2026-01-02}\n";
+    let sale = "  Assets:S  -3 AAA {1 USD}\n";
+    assert_eq!(rows(&format!("{buy}{sale}"), "9"), ["-7", "-2"]);
+    assert_eq!(rows(&format!("{sale}{buy}"), "9"), ["-2", "-7"]);
+}
+
 // The same over several lots, in the order FIFO takes them.
 #[test]
 fn the_last_of_several_lots_taken_whole_is_written_as_it_was_held() {
