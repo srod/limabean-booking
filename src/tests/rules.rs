@@ -439,6 +439,72 @@ fn the_lots_keep_their_places_as_if_the_postings_were_applied_one_by_one() {
     assert_eq!(rows(&format!("{sale}{buy}"), "9"), ["-2", "-7"]);
 }
 
+// Costs equal in value and written with other digits are one lot, which has the digits of the last
+// posting applied to it, in the order written. A sale is applied with the digits of its row, which
+// are those held before its transaction.
+#[test]
+fn a_lot_has_the_cost_digits_of_the_last_posting_applied_to_it() {
+    // the costs of the rows of the last transaction, as written
+    let rows = |transactions: &[&str]| {
+        let source = transactions
+            .iter()
+            .zip(2..)
+            .map(|(postings, day)| {
+                // the cash, where it is not written
+                let cash = if postings.contains("Assets:C") {
+                    ""
+                } else {
+                    "  Assets:C\n"
+                };
+                format!("\n2026-01-0{day} *\n{postings}{cash}")
+            })
+            .collect::<String>();
+        booked(&source, &[])
+            .unwrap()
+            .costs
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+    };
+    let held = "  Assets:S  5 AAA {7.00 EUR}\n";
+    let sale = "  Assets:S  -1 AAA {}\n";
+    // what a sale shows after these transactions
+    let after = |between: &[&str]| rows(&[&[held], between, &[sale]].concat());
+
+    let buy_4 = "  Assets:S  1 AAA {7.0000 EUR, 2026-01-02}\n";
+    let buy_3 = "  Assets:S  1 AAA {7.000 EUR, 2026-01-02}\n";
+    let buy_1 = "  Assets:S  1 AAA {7.0 EUR, 2026-01-02}\n";
+    assert_eq!(after(&[buy_4]), ["7.0000"]);
+    assert_eq!(after(&[buy_4, buy_3, buy_1]), ["7.0"]);
+
+    let sale_4 = "  Assets:S  -1 AAA {7.0000 EUR}\n";
+    assert_eq!(rows(&[held, sale_4]), ["7.00"]);
+    assert_eq!(after(&[sale_4]), ["7.00"]);
+
+    let sale_7 = "  Assets:S  -1 AAA {7 EUR}\n";
+    let bought_then_sold = format!("{buy_4}{sale_7}");
+    assert_eq!(rows(&[held, &bought_then_sold]), ["7.0000", "7.00"]);
+    assert_eq!(after(&[&bought_then_sold]), ["7.00"]);
+    assert_eq!(after(&[&format!("{sale_7}{buy_4}")]), ["7.0000"]);
+    assert_eq!(after(&[&format!("{buy_4}{sale_7}{buy_1}")]), ["7.0"]);
+    let two_bought_five_sold =
+        "  Assets:S  2 AAA {7.0000 EUR, 2026-01-02}\n  Assets:S  -5 AAA {7 EUR}\n";
+    assert_eq!(after(&[two_bought_five_sold]), ["7.00"]);
+
+    let short = "  Assets:S  -5 AAA {7.00 EUR}\n";
+    let shorter = "  Assets:S  -1 AAA {7.0000 EUR, 2026-01-02}\n";
+    let bought_back = "  Assets:S  6 AAA {}\n";
+    assert_eq!(rows(&[short, shorter, bought_back]), ["7.0000"]);
+
+    let buy_2 = "  Assets:S  1 AAA {7.00 EUR, 2026-01-02}\n";
+    assert_eq!(after(&[&format!("{buy_2}{buy_4}")]), ["7.0000"]);
+    // a cost worked out has its place among those written: its digits are those of the cash
+    let worked_out = "  Assets:S  1 AAA {EUR, 2026-01-02}\n";
+    let paid = "  Assets:C  -14.00000 EUR\n";
+    assert_eq!(after(&[&format!("{worked_out}{buy_3}{paid}")]), ["7.000"]);
+    assert_eq!(after(&[&format!("{buy_3}{worked_out}{paid}")]), ["7.00000"]);
+}
+
 // The same over several lots, in the order FIFO takes them.
 #[test]
 fn the_last_of_several_lots_taken_whole_is_written_as_it_was_held() {

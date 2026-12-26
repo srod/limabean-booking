@@ -585,6 +585,8 @@ where
                 .units
                 .checked_add(units)
                 .ok_or(TransactionBookingError::Overflow)?;
+            // equal costs may be written with other digits, and the lot has those last applied
+            position.cost = cost;
             at
         } else {
             self.0.push(Position {
