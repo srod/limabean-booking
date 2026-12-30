@@ -215,10 +215,10 @@ pub(crate) fn booked_lots(source: &str, method: Booking) -> Vec<String> {
         costs
             .into_currency_costs()
             .map(|(currency, cost)| {
-                format!(
-                    "{} {{{} {currency}, {}}}",
-                    cost.units, cost.per_unit, cost.date
-                )
+                let date = cost
+                    .date
+                    .map_or_else(String::new, |date| format!(", {date}"));
+                format!("{} {{{} {currency}{date}}}", cost.units, cost.per_unit)
             })
             .collect::<Vec<_>>()
     })
@@ -358,7 +358,7 @@ fn check_postings_as_expected<'a, 'p>(
                                 actual_currency,
                                 Some(pc.per_unit),
                                 Some(cur),
-                                Some(pc.date),
+                                pc.date,
                                 pc.label,
                                 pc.merge,
                             ))
@@ -519,7 +519,7 @@ pub(crate) fn positions_test(
                                 cost_spec.label().map(|label| Cow::Borrowed(*label.item()));
                             let merge = cost_spec.merge();
                             let cost = Cost {
-                                date: cost_date,
+                                date: Some(cost_date),
                                 per_unit: cost_per_unit,
                                 total: Decimal::ZERO, // doesn't matter for this test
                                 currency: cost_currency.into(),
@@ -574,7 +574,19 @@ pub(crate) fn positions_test(
                         )
                     })
                     .collect::<Vec<_>>();
-                assert_eq!(&actual_positions, &expected_positions);
+                let expected_positions: Vec<_> = expected_positions
+                    .iter()
+                    .map(|&(currency, units, cost)| {
+                        (
+                            currency,
+                            units,
+                            cost.map(|(date, per_unit, currency, label, merge)| {
+                                (Some(date), per_unit, currency, label, merge)
+                            }),
+                        )
+                    })
+                    .collect();
+                assert_eq!(actual_positions, expected_positions);
             }
         }
     }

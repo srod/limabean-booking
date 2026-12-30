@@ -654,7 +654,7 @@ where
 {
     // a currency the spec names is its group's, which the caller compares
     !(
-        cost_spec.date().is_some_and(|date| date != cost.date)
+        cost_spec.date().is_some_and(|date| Some(date) != cost.date)
             || cost_spec
                 .per_unit()
                 .is_some_and(|cost_spec_units| cost_spec_units != cost.per_unit)
