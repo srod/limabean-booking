@@ -114,3 +114,128 @@ fn a_date_selector_only_matches_dated_lots_at_the_same_cost() {
         assert_eq!(booked[index], Ok(vec![(Decimal::from(units), cost.into())]));
     }
 }
+
+#[test]
+fn fifo_and_lifo_require_dates_before_filtering_by_sign_or_checking_quantity() {
+    for method in [Booking::Fifo, Booking::Lifo] {
+        let booked = book_journal(
+            r#"
+2027-04-04 * "Acquire copper by value"
+  Assets:Metal CUP {7 CAD}
+  Assets:Bank -28 CAD
+2027-04-05 * "Infer a short lot"
+  Assets:Metal CUP {5 CAD}
+  Assets:Bank 15 CAD
+2027-04-06 * "Ambiguous, including after a prior reduction"
+  Assets:Metal -2 CUP {7 CAD}
+  Assets:Metal -1 CUP {}
+  Assets:Bank 21 CAD
+2027-04-07 * "Ambiguous even when undersupplied"
+  Assets:Metal -9 CUP {}
+  Assets:Bank CAD
+2027-04-08 * "The prior reductions did not change inventory"
+  Assets:Metal -4 CUP {7 CAD}
+  Assets:Bank 28 CAD
+2027-04-09 * "Cover the sole remaining lot"
+  Assets:Metal 3 CUP {}
+  Assets:Bank -15 CAD
+"#,
+            method,
+        );
+        assert_eq!(
+            booked[2],
+            Err(BookingError::Posting(
+                1,
+                PostingBookingError::AmbiguousMatches
+            )),
+            "{method}"
+        );
+        assert_eq!(
+            booked[3],
+            Err(BookingError::Posting(
+                0,
+                PostingBookingError::AmbiguousMatches
+            )),
+            "{method}"
+        );
+        assert_eq!(booked[4], Ok(vec![(Decimal::from(-4), "{7 CAD}".into())]));
+        assert_eq!(booked[5], Ok(vec![(Decimal::from(3), "{5 CAD}".into())]));
+    }
+}
+
+#[test]
+fn strict_with_size_requires_dates_only_to_break_exact_size_ties() {
+    let booked = book_journal(
+        r#"
+2027-05-04 * "Acquire copper by value"
+  Assets:Metal CUP {7 CAD}
+  Assets:Bank -28 CAD
+2027-05-05 * "Acquire copper by quantity"
+  Assets:Metal 4 CUP {5 CAD}
+  Assets:Bank -20 CAD
+2027-05-06 * "Neither exact-size lot can be ordered first"
+  Assets:Metal -4 CUP {}
+  Assets:Bank CAD
+2027-05-07 * "A full sale does not order by date"
+  Assets:Metal -8 CUP {}
+  Assets:Bank 48 CAD
+2027-05-08 * "Acquire copper by value again"
+  Assets:Metal CUP {7 CAD}
+  Assets:Bank -28 CAD
+2027-05-09 * "Acquire copper in another lot size"
+  Assets:Metal 3 CUP {5 CAD}
+  Assets:Bank -15 CAD
+2027-05-10 * "Only the undated lot matches the size"
+  Assets:Metal -4 CUP {}
+  Assets:Bank 28 CAD
+"#,
+        Booking::StrictWithSize,
+    );
+    assert_eq!(
+        booked[2],
+        Err(BookingError::Posting(
+            0,
+            PostingBookingError::AmbiguousMatches
+        ))
+    );
+    assert_eq!(
+        booked[3],
+        Ok(vec![
+            (Decimal::from(-4), "{7 CAD}".into()),
+            (Decimal::from(-4), "{2027-05-05, 5 CAD}".into()),
+        ])
+    );
+    assert_eq!(booked[6], Ok(vec![(Decimal::from(-4), "{7 CAD}".into())]));
+}
+
+#[test]
+fn a_full_sale_needs_dates_for_fifo_and_lifo_but_not_hifo() {
+    let source = r#"
+2027-06-04 * "Acquire copper by value"
+  Assets:Metal CUP {7 CAD}
+  Assets:Bank -28 CAD
+2027-06-05 * "Acquire more expensive copper"
+  Assets:Metal 2 CUP {9 CAD}
+  Assets:Bank -18 CAD
+2027-06-06 * "Sell all the copper"
+  Assets:Metal -6 CUP {}
+  Assets:Bank 46 CAD
+"#;
+    for method in [Booking::Fifo, Booking::Lifo] {
+        assert_eq!(
+            book_journal(source, method)[2],
+            Err(BookingError::Posting(
+                0,
+                PostingBookingError::AmbiguousMatches
+            )),
+            "{method}"
+        );
+    }
+    assert_eq!(
+        book_journal(source, Booking::Hifo)[2],
+        Ok(vec![
+            (Decimal::from(-2), "{2027-06-05, 9 CAD}".into()),
+            (Decimal::from(-4), "{7 CAD}".into()),
+        ])
+    );
+}

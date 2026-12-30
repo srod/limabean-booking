@@ -143,6 +143,11 @@ where
             return Err(BookingError::Posting(annotated.idx, error));
         }
 
+        // Date ordering considers all matches, even those skipped below because of their sign.
+        if matches!(method, Booking::Fifo | Booking::Lifo) {
+            check_matched_dates(annotated.idx, positions, &matched)?;
+        }
+
         // an account can hold lots of both signs, and the ordered methods consume only those
         // opposite in sign to the posting
         if matches!(method, Booking::Fifo | Booking::Lifo | Booking::Hifo) {
@@ -347,7 +352,7 @@ fn reduce_multiple_positions<'a, 'p, B, P>(
     posting: &'p P,
     posting_idx: usize,
     positions: &Positions<B>,
-    matched: Vec<usize>,
+    mut matched: Vec<usize>,
     method: Booking,
 ) -> Result<(BookedOrUnbookedPosting<'p, B, P>, Positions<B>), BookingError>
 where
@@ -366,10 +371,10 @@ where
         ),
 
         Booking::StrictWithSize => {
-            // not only do we filter to positions which match the posting units, but we take the oldest by cost date
+            matched.retain(|i| positions[*i].units == -posting_units);
+            check_matched_dates(posting_idx, positions, &matched)?;
             let oldest_of_size = matched
                 .into_iter()
-                .filter(|i| positions[*i].units == -posting_units)
                 .min_by_key(|i| positions[*i].cost.as_ref().unwrap().date);
 
             if let Some(oldest) = oldest_of_size {
@@ -394,6 +399,31 @@ where
             PostingBookingError::AmbiguousMatches,
         )),
     }
+}
+
+fn check_matched_dates<B>(
+    posting_idx: usize,
+    positions: &Positions<B>,
+    matched: &[usize],
+) -> Result<(), BookingError>
+where
+    B: BookingTypes,
+{
+    if matched.len() > 1
+        && matched.iter().any(|i| {
+            positions[*i]
+                .cost
+                .as_ref()
+                .and_then(|cost| cost.date)
+                .is_none()
+        })
+    {
+        return Err(BookingError::Posting(
+            posting_idx,
+            PostingBookingError::AmbiguousMatches,
+        ));
+    }
+    Ok(())
 }
 
 // Every matched position has a cost.
