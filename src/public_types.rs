@@ -144,7 +144,8 @@ pub struct Cost<B>
 where
     B: BookingTypes,
 {
-    /// The lot date, absent when neither units nor a cost date were written.
+    /// The lot date. A lot opens undated if its opening posting omits both units and the cost date.
+    /// Later reductions preserve the lot's date or its absence, even when they specify units.
     pub date: Option<B::Date>,
     pub per_unit: B::Number,
     pub total: B::Number,
