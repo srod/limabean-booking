@@ -224,7 +224,9 @@ where
                                 cost: Some(PostingCosts {
                                     cost_currency,
                                     adjustments: vec![PostingCost {
-                                        date: cost.date().unwrap_or(date),
+                                        date: cost
+                                            .date()
+                                            .or_else(|| annotated.posting.units().map(|_| date)),
                                         units,
                                         per_unit: conversion.per_unit,
                                         total: conversion.total,

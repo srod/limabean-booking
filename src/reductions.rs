@@ -143,6 +143,11 @@ where
             return Err(BookingError::Posting(annotated.idx, error));
         }
 
+        // Date ordering considers all matches, even those skipped below because of their sign.
+        if matches!(method, Booking::Fifo | Booking::Lifo) {
+            check_matched_dates(annotated.idx, positions, &matched)?;
+        }
+
         // an account can hold lots of both signs, and the ordered methods consume only those
         // opposite in sign to the posting
         if matches!(method, Booking::Fifo | Booking::Lifo | Booking::Hifo) {
@@ -167,7 +172,9 @@ where
                 reducing_posting,
                 updated_positions: Some(updated_positions),
             })
-        } else if is_sell_all_at_cost(posting_units, positions, &matched)? {
+        } else if matches!(method, Booking::Strict | Booking::StrictWithSize)
+            && is_sell_all_at_cost(posting_units, positions, &matched)?
+        {
             let (reducing_posting, updated_positions) = reduce_all_sold_at_cost(
                 posting_units,
                 posting_currency,
@@ -324,8 +331,8 @@ where
     }
 }
 
-// is this "sell everything that matches"?
-// that is, matched positions together with this one sum to exactly zero: no tolerance applies
+// Sum the lots in inventory order before comparing. Including the sale in the sum
+// can change the result at the number type's precision limit.
 fn is_sell_all_at_cost<B>(
     posting_units: B::Number,
     positions: &Positions<B>,
@@ -334,11 +341,7 @@ fn is_sell_all_at_cost<B>(
 where
     B: BookingTypes,
 {
-    let left = matched.iter().try_fold(posting_units, |sum, i| {
-        sum.checked_add(positions[*i].units)
-            .ok_or(TransactionBookingError::Overflow)
-    })?;
-    Ok(left == B::Number::zero())
+    Ok(sum_matched_units(positions, matched)? == -posting_units)
 }
 
 fn reduce_multiple_positions<'a, 'p, B, P>(
@@ -347,7 +350,7 @@ fn reduce_multiple_positions<'a, 'p, B, P>(
     posting: &'p P,
     posting_idx: usize,
     positions: &Positions<B>,
-    matched: Vec<usize>,
+    mut matched: Vec<usize>,
     method: Booking,
 ) -> Result<(BookedOrUnbookedPosting<'p, B, P>, Positions<B>), BookingError>
 where
@@ -366,10 +369,10 @@ where
         ),
 
         Booking::StrictWithSize => {
-            // not only do we filter to positions which match the posting units, but we take the oldest by cost date
+            matched.retain(|i| positions[*i].units == -posting_units);
+            check_matched_dates(posting_idx, positions, &matched)?;
             let oldest_of_size = matched
                 .into_iter()
-                .filter(|i| positions[*i].units == -posting_units)
                 .min_by_key(|i| positions[*i].cost.as_ref().unwrap().date);
 
             if let Some(oldest) = oldest_of_size {
@@ -394,6 +397,31 @@ where
             PostingBookingError::AmbiguousMatches,
         )),
     }
+}
+
+fn check_matched_dates<B>(
+    posting_idx: usize,
+    positions: &Positions<B>,
+    matched: &[usize],
+) -> Result<(), BookingError>
+where
+    B: BookingTypes,
+{
+    if matched.len() > 1
+        && matched.iter().any(|i| {
+            positions[*i]
+                .cost
+                .as_ref()
+                .and_then(|cost| cost.date)
+                .is_none()
+        })
+    {
+        return Err(BookingError::Posting(
+            posting_idx,
+            PostingBookingError::AmbiguousMatches,
+        ));
+    }
+    Ok(())
 }
 
 // Every matched position has a cost.
@@ -508,13 +536,8 @@ fn check_sufficient_matched_units<B>(
 where
     B: BookingTypes,
 {
-    let total_matched_units = matched.iter().try_fold(B::Number::zero(), |sum, i| {
-        sum.checked_add(positions[*i].units)
-            .ok_or(TransactionBookingError::Overflow)
-    })?;
-
     // short lots and the posting which buys them back have the signs of a sale reversed
-    if posting_units.abs() <= total_matched_units.abs() {
+    if posting_units.abs() <= sum_matched_units(positions, matched)?.abs() {
         Ok(())
     } else {
         Err(BookingError::Posting(
@@ -522,6 +545,19 @@ where
             PostingBookingError::NotEnoughLotsToReduce,
         ))
     }
+}
+
+fn sum_matched_units<B>(
+    positions: &Positions<B>,
+    matched: &[usize],
+) -> Result<B::Number, TransactionBookingError>
+where
+    B: BookingTypes,
+{
+    matched.iter().try_fold(B::Number::zero(), |sum, i| {
+        sum.checked_add(positions[*i].units)
+            .ok_or(TransactionBookingError::Overflow)
+    })
 }
 
 fn reduce_all_sold_at_cost<'a, 'p, B, P>(
@@ -654,7 +690,7 @@ where
 {
     // a currency the spec names is its group's, which the caller compares
     !(
-        cost_spec.date().is_some_and(|date| date != cost.date)
+        cost_spec.date().is_some_and(|date| Some(date) != cost.date)
             || cost_spec
                 .per_unit()
                 .is_some_and(|cost_spec_units| cost_spec_units != cost.per_unit)

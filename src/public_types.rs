@@ -134,7 +134,7 @@ where
     }
 }
 
-/// A cost complete with any fields which were missing from its [CostSpec].
+/// A booked cost, with a lot date when one was specified or defaulted.
 ///
 /// In addition to `per-unit` which is the natural representation, the `total`
 /// is also exposed, since this may be what the user originally specified in the
@@ -144,7 +144,9 @@ pub struct Cost<B>
 where
     B: BookingTypes,
 {
-    pub date: B::Date,
+    /// The lot date. A lot opens undated if its opening posting omits both units and the cost date.
+    /// Later reductions preserve the lot's date or its absence, even when they specify units.
+    pub date: Option<B::Date>,
     pub per_unit: B::Number,
     pub total: B::Number,
     pub currency: B::Currency,
@@ -157,7 +159,11 @@ where
     B: BookingTypes,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{{{}, {} {}", &self.date, &self.per_unit, &self.currency)?;
+        f.write_str("{")?;
+        if let Some(date) = &self.date {
+            write!(f, "{date}, ")?;
+        }
+        write!(f, "{} {}", self.per_unit, self.currency)?;
 
         if let Some(label) = &self.label {
             write!(f, ", \"{label}\"")?;
@@ -279,7 +285,8 @@ pub struct PostingCost<B>
 where
     B: BookingTypes,
 {
-    pub date: B::Date,
+    /// The date of the lot adjusted by this posting, if it has one.
+    pub date: Option<B::Date>,
     pub units: B::Number,
     pub per_unit: B::Number,
     pub total: B::Number,
