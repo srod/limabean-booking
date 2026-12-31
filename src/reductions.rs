@@ -172,7 +172,9 @@ where
                 reducing_posting,
                 updated_positions: Some(updated_positions),
             })
-        } else if is_sell_all_at_cost(posting_units, positions, &matched)? {
+        } else if matches!(method, Booking::Strict | Booking::StrictWithSize)
+            && is_sell_all_at_cost(posting_units, positions, &matched)?
+        {
             let (reducing_posting, updated_positions) = reduce_all_sold_at_cost(
                 posting_units,
                 posting_currency,
@@ -329,8 +331,8 @@ where
     }
 }
 
-// is this "sell everything that matches"?
-// that is, matched positions together with this one sum to exactly zero: no tolerance applies
+// Sum the lots in inventory order before comparing. Including the sale in the sum
+// can change the result at the number type's precision limit.
 fn is_sell_all_at_cost<B>(
     posting_units: B::Number,
     positions: &Positions<B>,
@@ -339,11 +341,7 @@ fn is_sell_all_at_cost<B>(
 where
     B: BookingTypes,
 {
-    let left = matched.iter().try_fold(posting_units, |sum, i| {
-        sum.checked_add(positions[*i].units)
-            .ok_or(TransactionBookingError::Overflow)
-    })?;
-    Ok(left == B::Number::zero())
+    Ok(sum_matched_units(positions, matched)? == -posting_units)
 }
 
 fn reduce_multiple_positions<'a, 'p, B, P>(
@@ -538,13 +536,8 @@ fn check_sufficient_matched_units<B>(
 where
     B: BookingTypes,
 {
-    let total_matched_units = matched.iter().try_fold(B::Number::zero(), |sum, i| {
-        sum.checked_add(positions[*i].units)
-            .ok_or(TransactionBookingError::Overflow)
-    })?;
-
     // short lots and the posting which buys them back have the signs of a sale reversed
-    if posting_units.abs() <= total_matched_units.abs() {
+    if posting_units.abs() <= sum_matched_units(positions, matched)?.abs() {
         Ok(())
     } else {
         Err(BookingError::Posting(
@@ -552,6 +545,19 @@ where
             PostingBookingError::NotEnoughLotsToReduce,
         ))
     }
+}
+
+fn sum_matched_units<B>(
+    positions: &Positions<B>,
+    matched: &[usize],
+) -> Result<B::Number, TransactionBookingError>
+where
+    B: BookingTypes,
+{
+    matched.iter().try_fold(B::Number::zero(), |sum, i| {
+        sum.checked_add(positions[*i].units)
+            .ok_or(TransactionBookingError::Overflow)
+    })
 }
 
 fn reduce_all_sold_at_cost<'a, 'p, B, P>(

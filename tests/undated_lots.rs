@@ -239,3 +239,55 @@ fn a_full_sale_needs_dates_for_fifo_and_lifo_but_not_hifo() {
         ])
     );
 }
+
+#[test]
+fn full_sale_at_the_precision_limit_depends_on_booking_method() {
+    let source = r#"
+2027-07-04 * "Acquire two lots"
+  Assets:Metal 5.0000000000000000000000000001 CUP {1 CAD, "first"}
+  Assets:Metal 4 CUP {1 CAD, "second"}
+  Assets:Bank CAD
+2027-07-05 * "Sell the rounded total"
+  Assets:Metal -9 CUP {CAD}
+  Assets:Bank CAD
+2027-07-06 * "Sell any remainder of the second lot"
+  Assets:Metal -0.0000000000000000000000000001 CUP {"second"}
+  Assets:Bank CAD
+"#;
+    let first = "{2027-07-04, 1 CAD, \"first\"}";
+    let second = "{2027-07-04, 1 CAD, \"second\"}";
+    let first_units = "-5.0000000000000000000000000001"
+        .parse::<Decimal>()
+        .unwrap();
+    for method in [Booking::Strict, Booking::StrictWithSize] {
+        let booked = book_journal(source, method);
+        assert!(booked[0].is_ok(), "{method}: {:?}", booked[0]);
+        assert_eq!(
+            booked[1],
+            Ok(vec![
+                (first_units, first.into()),
+                (Decimal::from(-4), second.into())
+            ]),
+            "{method}"
+        );
+    }
+    let last_units = "-3.9999999999999999999999999999"
+        .parse::<Decimal>()
+        .unwrap();
+    for method in [Booking::Fifo, Booking::Lifo, Booking::Hifo] {
+        let booked = book_journal(source, method);
+        assert_eq!(
+            booked[1],
+            Ok(vec![
+                (first_units, first.into()),
+                (last_units, second.into())
+            ]),
+            "{method}"
+        );
+        assert_eq!(
+            booked[2],
+            Ok(vec![(Decimal::new(-1, 28), second.into())]),
+            "{method}"
+        );
+    }
+}
